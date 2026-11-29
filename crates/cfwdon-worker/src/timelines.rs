@@ -694,6 +694,36 @@ fn empty_timeline_response() -> Result<Response> {
     Response::from_json(&Vec::<serde_json::Value>::new())
 }
 
+/// One line per served timeline page: how many statuses it held, whether a
+/// `next` link followed, and the cursor ids. The request log redacts the query
+/// string, so this is the only place a page that stopped early can be traced.
+fn log_timeline_page(
+    req: &Request,
+    limit: u32,
+    items: usize,
+    first_id: Option<&str>,
+    last_id: Option<&str>,
+) {
+    let Ok(url) = req.url() else {
+        return;
+    };
+    let param = |name: &str| {
+        url.query_pairs()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.into_owned())
+    };
+    crate::observability::log_json_event(serde_json::json!({
+        "event": "timeline_page",
+        "path": url.path(),
+        "limit": limit,
+        "items": items,
+        "max_id": param("max_id"),
+        "min_id": param("min_id"),
+        "first_id": first_id,
+        "next_id": last_id,
+    }));
+}
+
 fn timeline_response_from_entries(
     req: &Request,
     limit: u32,
@@ -701,6 +731,13 @@ fn timeline_response_from_entries(
     entries: Vec<TimelineEntry>,
 ) -> Result<Response> {
     let (response, first_id, last_id) = timeline_page_response(entries, limit, forward);
+    log_timeline_page(
+        req,
+        limit,
+        response.len(),
+        first_id.as_deref(),
+        last_id.as_deref(),
+    );
     let mut builder = Response::from_json(&response)?;
     if let Some(link) =
         build_timeline_link_header(req, limit, first_id.as_deref(), last_id.as_deref())?
