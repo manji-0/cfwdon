@@ -405,6 +405,7 @@ async fn resolve_timeline_cursor_timestamp(
     // Streaming pushes statuses right after the primary write, so a client can
     // page from an id the read replica has not replicated yet.
     let Some(primary) = db.primary_fallback() else {
+        log_unresolved_timeline_cursor(cursor_id);
         return Ok(None);
     };
     let timestamp = find_timeline_cursor_timestamp(&primary, cursor_id).await?;
@@ -413,7 +414,20 @@ async fn resolve_timeline_cursor_timestamp(
         "cursor_id": cursor_id,
         "resolved_on_primary": timestamp.is_some(),
     }));
+    if timestamp.is_none() {
+        log_unresolved_timeline_cursor(cursor_id);
+    }
     Ok(timestamp)
+}
+
+/// A paging cursor that names no live or recently deleted status makes the
+/// timeline answer with an empty page. The id is a row identifier, not content;
+/// the request log redacts the query string, so this is where it can be seen.
+fn log_unresolved_timeline_cursor(cursor_id: &str) {
+    log_json_event(serde_json::json!({
+        "event": "timeline_cursor_unresolved",
+        "cursor_id": cursor_id,
+    }));
 }
 
 fn build_timeline_link(
