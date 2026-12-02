@@ -10,6 +10,7 @@ mod direct_timeline;
 mod home_timeline;
 mod link_timeline;
 mod list_timeline;
+mod page_log;
 mod public_timeline;
 pub(crate) mod request_parsing;
 mod search;
@@ -694,54 +695,32 @@ fn empty_timeline_response() -> Result<Response> {
     Response::from_json(&Vec::<serde_json::Value>::new())
 }
 
-/// One line per served timeline page: how many statuses it held, whether a
-/// `next` link followed, and the cursor ids. The request log redacts the query
-/// string, so this is the only place a page that stopped early can be traced.
-fn log_timeline_page(
-    req: &Request,
-    limit: u32,
-    items: usize,
-    first_id: Option<&str>,
-    last_id: Option<&str>,
-) {
-    let Ok(url) = req.url() else {
-        return;
-    };
-    let param = |name: &str| {
-        url.query_pairs()
-            .find(|(key, _)| key == name)
-            .map(|(_, value)| value.into_owned())
-    };
-    crate::observability::log_json_event(serde_json::json!({
-        "event": "timeline_page",
-        "path": url.path(),
-        "limit": limit,
-        "items": items,
-        "max_id": param("max_id"),
-        "min_id": param("min_id"),
-        "first_id": first_id,
-        "next_id": last_id,
-    }));
-}
-
 fn timeline_response_from_entries(
     req: &Request,
+    viewer_id: Option<&str>,
     limit: u32,
     forward: bool,
     entries: Vec<TimelineEntry>,
 ) -> Result<Response> {
-    let (response, first_id, last_id) = timeline_page_response(entries, limit, forward);
-    log_timeline_page(
+    let (page, first_id, last_id) = timeline_page_response(entries, limit, forward);
+    let link = build_timeline_link_header(req, limit, first_id.as_deref(), last_id.as_deref())?;
+    page_log::log_served_page(
         req,
-        limit,
-        response.len(),
-        first_id.as_deref(),
-        last_id.as_deref(),
+        page_log::ServedPage {
+            viewer_id,
+            limit,
+            entries: &page,
+            first_id: first_id.as_deref(),
+            next_id: last_id.as_deref(),
+            link: link.as_deref(),
+        },
     );
+    let response = page
+        .into_iter()
+        .map(|(_, _, value)| value)
+        .collect::<Vec<_>>();
     let mut builder = Response::from_json(&response)?;
-    if let Some(link) =
-        build_timeline_link_header(req, limit, first_id.as_deref(), last_id.as_deref())?
-    {
+    if let Some(link) = link {
         builder.headers_mut().set("Link", &link)?;
     }
     Ok(builder)
@@ -751,7 +730,7 @@ fn timeline_page_response(
     mut entries: Vec<TimelineEntry>,
     limit: u32,
     forward: bool,
-) -> (Vec<serde_json::Value>, Option<String>, Option<String>) {
+) -> (Vec<TimelineEntry>, Option<String>, Option<String>) {
     entries.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| right.1.cmp(&left.1)));
     // A forward page sits right after its cursor, so older entries always
     // exist; otherwise the over-fetched entry tells whether one more page does.
@@ -767,12 +746,8 @@ fn timeline_page_response(
                 .and_then(|(_, id, _)| (!id.is_empty()).then_some(id.clone()))
         })
         .flatten();
-    let response = page
-        .into_iter()
-        .map(|(_, _, value)| value)
-        .collect::<Vec<_>>();
 
-    (response, first_id, last_id)
+    (page, first_id, last_id)
 }
 
 fn status_card_url_matches_targets(text: &str, targets: &HashSet<String>) -> bool {
@@ -927,7 +902,7 @@ mod tests {
 
         assert_eq!(
             page.iter()
-                .filter_map(|value| value.get("id").and_then(serde_json::Value::as_str))
+                .filter_map(|(_, _, value)| value.get("id").and_then(serde_json::Value::as_str))
                 .collect::<Vec<_>>(),
             vec!["first", "second"]
         );
@@ -947,7 +922,7 @@ mod tests {
 
         assert_eq!(
             page.iter()
-                .filter_map(|value| value.get("id").and_then(serde_json::Value::as_str))
+                .filter_map(|(_, _, value)| value.get("id").and_then(serde_json::Value::as_str))
                 .collect::<Vec<_>>(),
             vec!["c", "b"]
         );
@@ -981,7 +956,7 @@ mod tests {
 
         assert_eq!(
             page.iter()
-                .filter_map(|value| value.get("id").and_then(serde_json::Value::as_str))
+                .filter_map(|(_, _, value)| value.get("id").and_then(serde_json::Value::as_str))
                 .collect::<Vec<_>>(),
             vec!["older", "oldest"]
         );
