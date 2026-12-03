@@ -91,7 +91,7 @@ pub(crate) async fn home_timeline_response(
     .await?;
 
     with_d1_bookmark(
-        timeline_response_from_entries(&req, Some(viewer.id()), limit, cursor.forward, entries)?,
+        timeline_response_from_entries(&req, limit, cursor.forward, entries)?,
         &session,
     )
 }

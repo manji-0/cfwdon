@@ -319,7 +319,7 @@ pub(crate) async fn list_timeline_page_response(
         cursor.forward,
     )
     .await?;
-    timeline_response_from_entries(req, Some(viewer.id()), limit, cursor.forward, entries)
+    timeline_response_from_entries(req, limit, cursor.forward, entries)
 }
 
 #[cfg(test)]
