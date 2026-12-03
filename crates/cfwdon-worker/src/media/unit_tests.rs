@@ -229,3 +229,45 @@ fn media_upload_still_accepts_sniffed_images() {
         .expect("a PNG is accepted");
     assert_eq!(draft.content_type, "image/png");
 }
+
+fn attachment(
+    content_type: &str,
+    width: Option<u32>,
+    height: Option<u32>,
+) -> RemoteStatusAttachmentRow {
+    RemoteStatusAttachmentRow {
+        id: "att-1".to_owned(),
+        status_id: "status-1".to_owned(),
+        remote_url: "https://cdn.example/file".to_owned(),
+        preview_url: None,
+        content_type: content_type.to_owned(),
+        description: None,
+        blurhash: None,
+        width,
+        height,
+        created_at: "2026-01-01T00:00:00Z".to_owned(),
+    }
+}
+
+#[test]
+fn needs_dimensions_for_supported_images_missing_either_side() {
+    for content_type in [
+        "image/jpeg",
+        "image/jpg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+    ] {
+        assert!(attachment(content_type, None, None).needs_dimensions());
+        assert!(attachment(content_type, Some(10), None).needs_dimensions());
+        assert!(attachment(content_type, None, Some(10)).needs_dimensions());
+        assert!(!attachment(content_type, Some(10), Some(20)).needs_dimensions());
+    }
+}
+
+#[test]
+fn needs_dimensions_ignores_unsupported_types() {
+    assert!(!attachment("video/mp4", None, None).needs_dimensions());
+    assert!(!attachment("image/avif", None, None).needs_dimensions());
+    assert!(!attachment("text/html", None, None).needs_dimensions());
+}

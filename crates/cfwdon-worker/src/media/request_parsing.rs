@@ -211,15 +211,25 @@ fn sniff_media_content_type(bytes: &[u8]) -> Option<&'static str> {
     None
 }
 
-pub(crate) fn image_dimensions(content_type: &str, bytes: &[u8]) -> Option<(u32, u32)> {
+type DimensionParser = fn(&[u8]) -> Option<(u32, u32)>;
+
+fn dimension_parser(content_type: &str) -> Option<DimensionParser> {
     match content_type {
-        "image/png" => png_dimensions(bytes),
-        "image/jpeg" | "image/jpg" => jpeg_dimensions(bytes),
-        "image/gif" => gif_dimensions(bytes),
-        "image/webp" => webp_dimensions(bytes),
+        "image/png" => Some(png_dimensions),
+        "image/jpeg" | "image/jpg" => Some(jpeg_dimensions),
+        "image/gif" => Some(gif_dimensions),
+        "image/webp" => Some(webp_dimensions),
         _ => None,
     }
-    .filter(|(width, height)| *width > 0 && *height > 0)
+}
+
+/// Whether [`image_dimensions`] can read this content type's header.
+pub(crate) fn has_dimension_parser(content_type: &str) -> bool {
+    dimension_parser(content_type).is_some()
+}
+
+pub(crate) fn image_dimensions(content_type: &str, bytes: &[u8]) -> Option<(u32, u32)> {
+    dimension_parser(content_type)?(bytes).filter(|(width, height)| *width > 0 && *height > 0)
 }
 
 fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {

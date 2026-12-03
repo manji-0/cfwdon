@@ -3,7 +3,7 @@ use crate::delivery::{
     enqueue_addressed_create_activity, enqueue_direct_create_activity,
     outbox_create_insert_statement_with_attachments,
 };
-use crate::media::{UpdateMediaRequest, parse_media_focus};
+use crate::media::{UpdateMediaRequest, has_dimension_parser, parse_media_focus};
 use crate::store::media::{
     MediaAttachmentRow, OrphanMediaRow, find_media_attachment_by_id, require_media_attachment_by_id,
 };
@@ -27,6 +27,13 @@ pub(crate) struct RemoteStatusAttachmentRow {
     pub(crate) width: Option<u32>,
     pub(crate) height: Option<u32>,
     pub(crate) created_at: String,
+}
+
+impl RemoteStatusAttachmentRow {
+    /// A remote image whose size the header can supply but the row lacks.
+    pub(crate) fn needs_dimensions(&self) -> bool {
+        (self.width.is_none() || self.height.is_none()) && has_dimension_parser(&self.content_type)
+    }
 }
 
 pub(crate) async fn apply_media_update(
