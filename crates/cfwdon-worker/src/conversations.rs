@@ -14,8 +14,8 @@ use crate::request_utils::build_internal_cursor_link_for_url;
 use crate::responses::MastodonAccountResponse;
 use crate::runtime_config::load_config;
 use crate::statuses::{
-    build_local_status_response, find_status_by_id, find_statuses_by_ids,
-    load_in_reply_to_account_id,
+    build_local_status_response, find_remote_statuses_with_actors_by_ids, find_status_by_id,
+    find_statuses_by_ids, load_in_reply_to_account_id,
 };
 use crate::store::remote::{
     RemoteActorRow, find_remote_actor_by_actor_uri, find_remote_actor_by_username_domain,
@@ -103,7 +103,16 @@ pub(crate) async fn last_status_document(
         return Ok(None);
     };
     let Some(status) = find_status_by_id(db, last_status_id).await? else {
-        return Ok(None);
+        // A direct status received from another server.
+        let remote = find_remote_statuses_with_actors_by_ids(db, &[last_status_id.to_owned()])
+            .await?
+            .into_iter()
+            .map(|(status, actor)| StatusRenderItem::Remote { status, actor })
+            .collect::<Vec<_>>();
+        return Ok(render_status_items(db, config, Some(owner), remote)
+            .await?
+            .into_iter()
+            .next());
     };
     let Some(author) = find_account_by_id(db, &status.account_id).await? else {
         return Ok(None);
@@ -151,9 +160,10 @@ async fn conversation_documents(
         .iter()
         .filter_map(|row| row.last_status_id.clone())
         .collect::<Vec<_>>();
-    let (participants_by_conversation, last_statuses) = futures_util::try_join!(
+    let (participants_by_conversation, last_statuses, last_remote_statuses) = futures_util::try_join!(
         list_conversation_participants_by_ids(db, &conversation_ids),
         find_statuses_by_ids(db, &last_status_ids),
+        find_remote_statuses_with_actors_by_ids(db, &last_status_ids),
     )?;
 
     let participant_refs = participants_by_conversation
@@ -164,12 +174,15 @@ async fn conversation_documents(
         .collect::<Vec<_>>();
     let mut stats_account_ids = participant_refs.clone();
     stats_account_ids.push(owner.id().to_owned());
-    let mut last_status_order = HashMap::new();
-    let mut render_items = Vec::with_capacity(last_statuses.len());
-    for (index, status) in last_statuses.into_iter().enumerate() {
-        last_status_order.insert(status.id.clone(), index);
-        render_items.push(StatusRenderItem::Local(status));
-    }
+    let render_items = last_statuses
+        .into_iter()
+        .map(StatusRenderItem::Local)
+        .chain(
+            last_remote_statuses
+                .into_iter()
+                .map(|(status, actor)| StatusRenderItem::Remote { status, actor }),
+        )
+        .collect::<Vec<_>>();
     let (accounts_by_id, actors_by_uri, stats_by_account_id, rendered_statuses) = futures_util::try_join!(
         find_accounts_by_ids(db, &participant_refs),
         find_remote_actors_by_actor_uris(db, &participant_refs),
@@ -177,6 +190,14 @@ async fn conversation_documents(
         render_status_items(db, config, Some(owner), render_items),
     )?;
 
+    // Rendering may drop a status (a filter, a mute), so match by id.
+    let rendered_by_id = rendered_statuses
+        .into_iter()
+        .filter_map(|value| {
+            let id = value.get("id")?.as_str()?.to_owned();
+            Some((id, value))
+        })
+        .collect::<HashMap<_, _>>();
     let no_stats = AccountStats::default();
     let mut documents = Vec::with_capacity(rows.len());
     for row in rows {
@@ -215,8 +236,7 @@ async fn conversation_documents(
         let last_status = row
             .last_status_id
             .as_ref()
-            .and_then(|id| last_status_order.get(id))
-            .and_then(|index| rendered_statuses.get(*index))
+            .and_then(|id| rendered_by_id.get(id))
             .cloned();
         documents.push(serde_json::json!({
             "id": row.id,

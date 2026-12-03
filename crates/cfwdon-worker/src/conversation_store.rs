@@ -5,7 +5,7 @@ use crate::id_utils::generate_entity_id;
 use crate::store::remote::find_remote_actor_by_username_domain;
 use crate::time_html::now_iso_string;
 use crate::tracked_d1::D1Database;
-use cfwdon_domain::LocalStatus;
+use cfwdon_domain::{LocalStatus, RemoteStatus, Visibility};
 use std::collections::{HashMap, HashSet};
 
 use cfwdon_core::AppConfig;
@@ -82,7 +82,7 @@ pub(crate) async fn ensure_direct_conversation_for_status(
                 db,
                 &conversation_id,
                 account.id(),
-                &status.id,
+                ConversationStatus::Local(&status.id),
                 account.id() != author.id(),
             )
             .await?;
@@ -90,6 +90,79 @@ pub(crate) async fn ensure_direct_conversation_for_status(
     }
 
     Ok(Some(conversation_id))
+}
+
+/// Files an incoming direct status into a conversation for the local accounts
+/// it mentions, so `/api/v1/conversations` lists it. A reply joins the
+/// conversation of the status it answers; any other status starts one. A
+/// status already filed is left alone, so a re-delivery or an edit neither
+/// starts a second conversation nor marks the first unread again. Reads the
+/// mention rows, so it runs after they are written.
+pub(crate) async fn file_remote_direct_status(
+    db: &D1Database,
+    status: &RemoteStatus,
+    unread: bool,
+) -> Result<()> {
+    if status.visibility != Visibility::Direct
+        || find_conversation_id_by_status_id(db, &status.id)
+            .await?
+            .is_some()
+    {
+        return Ok(());
+    }
+    #[derive(serde::Deserialize)]
+    struct MentionRef {
+        account_id: Option<String>,
+        actor_uri: Option<String>,
+    }
+    let status_id = D1Type::Text(&status.id);
+    let result = db
+        .prepare(
+            "SELECT account_id, actor_uri
+             FROM remote_status_mentions
+             WHERE status_id = ?1",
+        )
+        .bind_refs(&status_id)?
+        .all()
+        .await?;
+    let mentions = d1_results::<MentionRef>(&result)?;
+    let recipients = mentions
+        .iter()
+        .filter_map(|mention| mention.account_id.clone())
+        .collect::<Vec<_>>();
+    let Some(owner) = recipients.first() else {
+        return Ok(());
+    };
+
+    let replied_conversation = match status.in_reply_to_id.as_deref() {
+        Some(in_reply_to_id) => find_conversation_id_by_status_id(db, in_reply_to_id).await?,
+        None => None,
+    };
+    let conversation_id = match replied_conversation {
+        Some(conversation_id) => conversation_id,
+        None => create_conversation(db, owner).await?,
+    };
+
+    let mut participant_refs = vec![status.actor_uri.clone()];
+    participant_refs.extend(recipients.iter().cloned());
+    participant_refs.extend(
+        mentions
+            .iter()
+            .filter_map(|mention| mention.actor_uri.clone()),
+    );
+    add_conversation_participants(db, &conversation_id, &participant_refs).await?;
+    attach_remote_status_to_conversation(db, &conversation_id, &status.id).await?;
+    for account_id in &recipients {
+        upsert_conversation_state(
+            db,
+            &conversation_id,
+            account_id,
+            ConversationStatus::Remote(&status.id),
+            unread,
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 async fn create_conversation(db: &D1Database, owner_account_id: &str) -> Result<String> {
@@ -118,6 +191,10 @@ pub(crate) async fn find_conversation_id_by_status_id(
             "SELECT conversation_id
              FROM conversation_statuses
              WHERE status_id = ?1
+             UNION ALL
+             SELECT conversation_id
+             FROM conversation_remote_statuses
+             WHERE remote_status_id = ?1
              LIMIT 1",
         )
         .bind_refs(&status_id)?
@@ -264,26 +341,61 @@ pub(crate) async fn attach_status_to_conversation(
     Ok(())
 }
 
+/// A status filed into a conversation: a local one, or one received from
+/// another server. They live in different tables.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum ConversationStatus<'a> {
+    Local(&'a str),
+    Remote(&'a str),
+}
+
+async fn attach_remote_status_to_conversation(
+    db: &D1Database,
+    conversation_id: &str,
+    remote_status_id: &str,
+) -> Result<()> {
+    let bindings = [
+        D1Type::Text(conversation_id),
+        D1Type::Text(remote_status_id),
+    ];
+    db.prepare(
+        "INSERT INTO conversation_remote_statuses (conversation_id, remote_status_id)
+         VALUES (?1, ?2)
+         ON CONFLICT(remote_status_id) DO UPDATE SET
+             conversation_id = excluded.conversation_id",
+    )
+    .bind_refs(bindings.iter())?
+    .run()
+    .await?;
+    Ok(())
+}
+
 pub(crate) async fn upsert_conversation_state(
     db: &D1Database,
     conversation_id: &str,
     account_id: &str,
-    last_status_id: &str,
+    last_status: ConversationStatus<'_>,
     unread: bool,
 ) -> Result<()> {
     let updated_at = now_iso_string()?;
+    let (local, remote) = match last_status {
+        ConversationStatus::Local(id) => (D1Type::Text(id), D1Type::Null),
+        ConversationStatus::Remote(id) => (D1Type::Null, D1Type::Text(id)),
+    };
     let bindings = [
         D1Type::Text(conversation_id),
         D1Type::Text(account_id),
-        D1Type::Text(last_status_id),
+        local,
         D1Type::Integer(if unread { 1 } else { 0 }),
         D1Type::Text(updated_at.as_str()),
+        remote,
     ];
     db.prepare(
         "INSERT INTO conversation_states (
             conversation_id,
             account_id,
             last_status_id,
+            last_remote_status_id,
             unread,
             deleted_at,
             created_at,
@@ -292,6 +404,7 @@ pub(crate) async fn upsert_conversation_state(
             ?1,
             ?2,
             ?3,
+            ?6,
             ?4,
             NULL,
             CURRENT_TIMESTAMP,
@@ -299,6 +412,7 @@ pub(crate) async fn upsert_conversation_state(
         )
         ON CONFLICT(conversation_id, account_id) DO UPDATE SET
             last_status_id = excluded.last_status_id,
+            last_remote_status_id = excluded.last_remote_status_id,
             unread = excluded.unread,
             deleted_at = NULL,
             updated_at = excluded.updated_at",
@@ -335,7 +449,9 @@ pub(crate) async fn list_conversations_for_account(
         "ORDER BY updated_at DESC, conversation_id DESC"
     };
     let sql = format!(
-        "SELECT conversation_id AS id, last_status_id, unread
+        "SELECT conversation_id AS id,
+                COALESCE(last_status_id, last_remote_status_id) AS last_status_id,
+                unread
          FROM conversation_states
          WHERE account_id = ?1
            AND deleted_at IS NULL
@@ -368,7 +484,9 @@ pub(crate) async fn find_conversation_for_account(
 ) -> Result<Option<ConversationRow>> {
     let bindings = [D1Type::Text(account_id), D1Type::Text(conversation_id)];
     db.prepare(
-        "SELECT conversation_id AS id, last_status_id, unread
+        "SELECT conversation_id AS id,
+                COALESCE(last_status_id, last_remote_status_id) AS last_status_id,
+                unread
          FROM conversation_states
          WHERE account_id = ?1
            AND conversation_id = ?2
