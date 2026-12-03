@@ -1,3 +1,4 @@
+use crate::media::RemoteStatusAttachmentRow;
 use crate::response::{
     AUTH_CONTEXT_LIMIT, MastodonMediaAttachmentResponse, mastodon_account_fields,
     media_fallback_url, media_object_url, trim_context_ancestors, trim_context_descendants,
@@ -126,6 +127,49 @@ fn local_media_response_keeps_meta_objects_when_dimensions_unknown() {
     assert!(document.pointer("/meta/small").is_some());
     assert!(document.pointer("/meta/original").unwrap().is_object());
     assert!(document.pointer("/meta/small").unwrap().is_object());
+    // Unknown values are left out, never null: SocialHub's decoder rejects
+    // a null width and drops the whole timeline page.
+    assert_eq!(
+        document.pointer("/meta/original"),
+        Some(&serde_json::json!({}))
+    );
+    assert_eq!(
+        document.pointer("/meta/small"),
+        Some(&serde_json::json!({}))
+    );
+}
+
+#[test]
+fn remote_media_response_leaves_out_unknown_dimensions() {
+    let row = |width: Option<u32>, height: Option<u32>| RemoteStatusAttachmentRow {
+        id: "media-1".to_owned(),
+        status_id: "status-1".to_owned(),
+        remote_url: "https://remote.example/media/1.jpg".to_owned(),
+        preview_url: None,
+        content_type: "image/jpeg".to_owned(),
+        description: None,
+        blurhash: None,
+        width,
+        height,
+        created_at: "2026-12-02 10:10:41".to_owned(),
+    };
+    let original = |width, height| {
+        serde_json::to_value(MastodonMediaAttachmentResponse::from_remote_row(&row(
+            width, height,
+        )))
+        .expect("media response serializes")["meta"]["original"]
+            .clone()
+    };
+
+    assert_eq!(original(None, None), serde_json::json!({}));
+    assert_eq!(
+        original(Some(1200), Some(0)),
+        serde_json::json!({ "width": 1200, "height": 0, "size": "1200x0" })
+    );
+    assert_eq!(
+        original(Some(1200), Some(600)),
+        serde_json::json!({ "width": 1200, "height": 600, "size": "1200x600", "aspect": 2.0 })
+    );
 }
 
 #[test]
