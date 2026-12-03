@@ -25,11 +25,19 @@ pub(crate) struct MastodonMediaMeta {
     pub(crate) focus: Option<MastodonMediaFocus>,
 }
 
+/// An unknown value is left out, not sent as `null`: clients decode
+/// `width`, `height` and `aspect` as numbers, and SocialHub drops the whole
+/// timeline page when one is `null`. The object itself stays, empty, for
+/// clients that expect it (see `local_media_response_keeps_meta_objects_when_dimensions_unknown`).
 #[derive(Debug, Serialize)]
 pub(crate) struct MastodonMediaMetaDetails {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) height: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) size: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) aspect: Option<f64>,
 }
 
