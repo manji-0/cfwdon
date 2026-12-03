@@ -570,8 +570,8 @@ async fn handle_remote_media_dimensions(db: &D1Database, payload_json: &str) -> 
             continue;
         };
         let bindings = [
-            D1Type::Real(f64::from(width)),
-            D1Type::Real(f64::from(height)),
+            D1Type::Integer(width as i32),
+            D1Type::Integer(height as i32),
             D1Type::Text(&attachment.id),
         ];
         db.prepare(
