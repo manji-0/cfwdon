@@ -1,3 +1,4 @@
+use futures_util::StreamExt;
 use std::collections::HashSet;
 use std::net::IpAddr;
 use url::Url;
@@ -74,20 +75,27 @@ pub(crate) fn resolve_remote_redirect_location(base: &Url, location: &str) -> Re
     }
 }
 
-pub(crate) async fn fetch_remote_http_json(url: &str, accept: &str) -> Result<serde_json::Value> {
+/// Follow redirects by hand, validating every hop against the SSRF guard, and
+/// return the first 2xx response. `request_headers` are sent on each hop.
+async fn fetch_remote_http_response(
+    url: &str,
+    request_headers: &[(&str, &str)],
+) -> Result<Response> {
     let mut current_url = parse_remote_http_url(url)?;
     validate_remote_fetch_url(&current_url).await?;
 
     for redirect_count in 0..=MAX_REMOTE_FETCH_REDIRECTS {
         let headers = Headers::new();
-        headers.set("Accept", accept)?;
+        for (name, value) in request_headers {
+            headers.set(name, value)?;
+        }
         headers.set("User-Agent", "cfwdon (https://github.com/manji-0/cfwdon)")?;
         let mut init = RequestInit::new();
         init.with_method(Method::Get)
             .with_headers(headers)
             .with_redirect(RequestRedirect::Manual);
         let request = Request::new_with_init(current_url.as_str(), &init)?;
-        let mut response = Fetch::Request(request).send().await?;
+        let response = Fetch::Request(request).send().await?;
         let status = response.status_code();
 
         if (300..400).contains(&status) {
@@ -114,12 +122,52 @@ pub(crate) async fn fetch_remote_http_json(url: &str, accept: &str) -> Result<se
             )));
         }
 
-        return parse_remote_http_json_response(&mut response, current_url.as_str(), status).await;
+        return Ok(response);
     }
 
     Err(Error::RustError(format!(
         "remote fetch exceeded redirect limit for {url}"
     )))
+}
+
+pub(crate) async fn fetch_remote_http_json(url: &str, accept: &str) -> Result<serde_json::Value> {
+    let mut response = fetch_remote_http_response(url, &[("Accept", accept)]).await?;
+    let status = response.status_code();
+    parse_remote_http_json_response(&mut response, url, status).await
+}
+
+/// Append `chunk` to `prefix` without growing it past `max_bytes`; true once
+/// the prefix is full and no more chunks are needed.
+fn append_to_prefix(prefix: &mut Vec<u8>, chunk: &[u8], max_bytes: usize) -> bool {
+    let room = max_bytes.saturating_sub(prefix.len());
+    prefix.extend_from_slice(&chunk[..chunk.len().min(room)]);
+    prefix.len() >= max_bytes
+}
+
+/// The first `max_bytes` of a remote file, fetched with the same redirect
+/// guard as the JSON fetch. Asks for a byte range, but a server may ignore it
+/// and answer 200 with the whole file, so the body is read only until the
+/// prefix is full and the rest is dropped.
+pub(crate) async fn fetch_remote_http_prefix(url: &str, max_bytes: usize) -> Result<Vec<u8>> {
+    if max_bytes == 0 {
+        return Ok(Vec::new());
+    }
+    let range = format!("bytes=0-{}", max_bytes - 1);
+    let mut response = fetch_remote_http_response(url, &[("Range", &range)]).await?;
+    let status = response.status_code();
+    if status != 200 && status != 206 {
+        return Err(Error::RustError(format!(
+            "unexpected status fetching remote file prefix {url}: HTTP {status}"
+        )));
+    }
+    let mut chunks = response.stream()?;
+    let mut prefix = Vec::with_capacity(max_bytes);
+    while let Some(chunk) = chunks.next().await {
+        if append_to_prefix(&mut prefix, &chunk?, max_bytes) {
+            break;
+        }
+    }
+    Ok(prefix)
 }
 
 pub(crate) async fn validate_remote_actor_profile_url(
@@ -195,6 +243,22 @@ mod tests {
     fn resolve_redirect_rejects_unsupported_scheme() {
         let base = Url::parse("https://example.com/a").unwrap();
         assert!(resolve_remote_redirect_location(&base, "ftp://example.com/x").is_err());
+    }
+
+    #[test]
+    fn append_to_prefix_truncates_at_limit_and_signals_full() {
+        let mut prefix = Vec::new();
+        assert!(!append_to_prefix(&mut prefix, b"abc", 5));
+        assert_eq!(prefix, b"abc");
+        assert!(append_to_prefix(&mut prefix, b"defg", 5));
+        assert_eq!(prefix, b"abcde");
+    }
+
+    #[test]
+    fn append_to_prefix_signals_full_on_exact_fit() {
+        let mut prefix = Vec::new();
+        assert!(append_to_prefix(&mut prefix, b"abcde", 5));
+        assert_eq!(prefix, b"abcde");
     }
 
     #[test]

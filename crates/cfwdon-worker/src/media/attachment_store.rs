@@ -3,7 +3,7 @@ use crate::delivery::{
     enqueue_addressed_create_activity, enqueue_direct_create_activity,
     outbox_create_insert_statement_with_attachments,
 };
-use crate::media::{UpdateMediaRequest, parse_media_focus};
+use crate::media::{UpdateMediaRequest, has_dimension_parser, parse_media_focus};
 use crate::store::media::{
     MediaAttachmentRow, OrphanMediaRow, find_media_attachment_by_id, require_media_attachment_by_id,
 };
@@ -27,6 +27,13 @@ pub(crate) struct RemoteStatusAttachmentRow {
     pub(crate) width: Option<u32>,
     pub(crate) height: Option<u32>,
     pub(crate) created_at: String,
+}
+
+impl RemoteStatusAttachmentRow {
+    /// A remote image whose size the header can supply but the row lacks.
+    pub(crate) fn needs_dimensions(&self) -> bool {
+        (self.width.is_none() || self.height.is_none()) && has_dimension_parser(&self.content_type)
+    }
 }
 
 pub(crate) async fn apply_media_update(
@@ -182,13 +189,22 @@ pub(crate) async fn replace_remote_status_attachments(
     attachments: &[RemoteStatusAttachmentRow],
 ) -> Result<()> {
     // One batch: the old set is replaced atomically and in one round trip.
-    let status_id_binding = D1Type::Text(status_id);
+    // Rows the new set keeps are updated in place, so dimensions filled from
+    // the file header survive a re-delivery that still omits them.
+    let kept_ids = json_string_array(
+        &attachments
+            .iter()
+            .map(|attachment| attachment.id.as_str())
+            .collect::<Vec<_>>(),
+    );
+    let delete_bindings = [D1Type::Text(status_id), D1Type::Text(&kept_ids)];
     let mut statements = vec![
         db.prepare(
             "DELETE FROM remote_status_attachments
-             WHERE status_id = ?1",
+             WHERE status_id = ?1
+               AND id NOT IN (SELECT value FROM json_each(?2))",
         )
-        .bind_refs(&status_id_binding)?,
+        .bind_refs(delete_bindings.iter())?,
     ];
     for attachment in attachments {
         let bindings = [
@@ -231,7 +247,25 @@ pub(crate) async fn replace_remote_status_attachments(
                 created_at
             ) VALUES (
                 ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10
-            )",
+            )
+            ON CONFLICT(id) DO UPDATE SET
+                width = CASE
+                    WHEN excluded.width IS NULL
+                     AND remote_status_attachments.remote_url = excluded.remote_url
+                    THEN remote_status_attachments.width
+                    ELSE excluded.width
+                END,
+                height = CASE
+                    WHEN excluded.height IS NULL
+                     AND remote_status_attachments.remote_url = excluded.remote_url
+                    THEN remote_status_attachments.height
+                    ELSE excluded.height
+                END,
+                remote_url = excluded.remote_url,
+                preview_url = excluded.preview_url,
+                content_type = excluded.content_type,
+                description = excluded.description,
+                blurhash = excluded.blurhash",
             )
             .bind_refs(bindings.iter())?,
         );

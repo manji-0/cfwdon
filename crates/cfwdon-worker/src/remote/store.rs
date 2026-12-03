@@ -11,8 +11,9 @@ mod upsert_sql;
 
 use crate::activitypub::quote_target_uri_from_object;
 use crate::background_jobs::{
-    JOB_CARD_UNFURL, JOB_REMOTE_STATUS_NOTIFY, JOB_RESOLVE_IN_REPLY_TO, card_unfurl_payload,
-    enqueue_and_run_background_job_soon, resolve_in_reply_to_payload, soft_enqueue_background_job,
+    JOB_CARD_UNFURL, JOB_REMOTE_MEDIA_DIMENSIONS, JOB_REMOTE_STATUS_NOTIFY,
+    JOB_RESOLVE_IN_REPLY_TO, card_unfurl_payload, enqueue_and_run_background_job_soon,
+    remote_media_dimensions_payload, resolve_in_reply_to_payload, soft_enqueue_background_job,
 };
 use crate::conversation_store::file_remote_direct_status;
 use crate::custom_emojis::extract_federated_emojis_from_activitypub_object;
@@ -195,6 +196,43 @@ pub(crate) async fn upsert_remote_status(
             "status_id": status.id,
             "error": error.to_string(),
         }));
+    }
+
+    if attachments
+        .iter()
+        .any(RemoteStatusAttachmentRow::needs_dimensions)
+    {
+        // Dimensions only improve client layout: failing to queue the job
+        // must not reject the delivery.
+        let payload = remote_media_dimensions_payload(&status.id);
+        let queued = match env {
+            Some(env) => {
+                enqueue_and_run_background_job_soon(
+                    db,
+                    config,
+                    env,
+                    JOB_REMOTE_MEDIA_DIMENSIONS,
+                    &payload,
+                )
+                .await
+            }
+            None => {
+                soft_enqueue_background_job(
+                    db,
+                    JOB_REMOTE_MEDIA_DIMENSIONS,
+                    &payload,
+                    &now_iso_string()?,
+                )
+                .await
+            }
+        };
+        if let Err(error) = queued {
+            crate::observability::log_json_event(serde_json::json!({
+                "event": "remote_media_dimensions_enqueue_failed",
+                "status_id": status.id,
+                "error": error.to_string(),
+            }));
+        }
     }
 
     // Compute card from plain text + attachments and persist it.

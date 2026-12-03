@@ -1,7 +1,8 @@
 use crate::db_utils::d1_results;
 use crate::deferred::defer;
+use crate::federation::fetch_remote_http_prefix;
 use crate::id_utils::generate_entity_id;
-use crate::media::find_remote_status_attachments_by_status_id;
+use crate::media::{find_remote_status_attachments_by_status_id, image_dimensions};
 use crate::remote::{
     dispatch_remote_status_notifications, find_remote_status_by_id,
     find_remote_status_by_url_or_object_uri, resolve_remote_status_by_url,
@@ -20,6 +21,7 @@ pub(crate) const JOB_CARD_UNFURL: &str = "card_unfurl";
 pub(crate) const JOB_RESOLVE_IN_REPLY_TO: &str = "resolve_in_reply_to";
 pub(crate) const JOB_REMOTE_CONTEXT_FETCH: &str = "remote_context_fetch";
 pub(crate) const JOB_REMOTE_STATUS_NOTIFY: &str = "remote_status_notify";
+pub(crate) const JOB_REMOTE_MEDIA_DIMENSIONS: &str = "remote_media_dimensions";
 
 const MAX_ATTEMPTS: i32 = 5;
 const BASE_BACKOFF_SECS: i64 = 60;
@@ -356,6 +358,7 @@ async fn handle_job(
         JOB_REMOTE_STATUS_NOTIFY => {
             handle_remote_status_notify(db, config, env, payload_json).await
         }
+        JOB_REMOTE_MEDIA_DIMENSIONS => handle_remote_media_dimensions(db, payload_json).await,
         other => Err(Error::RustError(format!("unknown job type: {other}"))),
     }
 }
@@ -532,6 +535,63 @@ async fn handle_remote_status_notify(
     .await
 }
 
+// ─── remote_media_dimensions ─────────────────────────────────────────────────
+
+/// Enough of a JPEG, PNG, GIF or WebP file to reach its size header.
+const IMAGE_HEADER_PREFIX_BYTES: usize = 128 * 1024;
+
+#[derive(Deserialize)]
+struct RemoteMediaDimensionsPayload {
+    status_id: String,
+}
+
+/// Fill width and height of remote images the origin sent without them, from
+/// the file header. A file whose header does not parse is left as it is:
+/// retrying cannot help. Fetch failures are retried by failing the job after
+/// the other attachments are done; filled rows are skipped on the retry.
+async fn handle_remote_media_dimensions(db: &D1Database, payload_json: &str) -> Result<()> {
+    let payload: RemoteMediaDimensionsPayload =
+        serde_json::from_str(payload_json).map_err(|error| {
+            Error::RustError(format!("invalid remote_media_dimensions payload: {error}"))
+        })?;
+    let attachments = find_remote_status_attachments_by_status_id(db, &payload.status_id).await?;
+    let mut failures = Vec::new();
+    for attachment in attachments.iter().filter(|row| row.needs_dimensions()) {
+        let prefix =
+            match fetch_remote_http_prefix(&attachment.remote_url, IMAGE_HEADER_PREFIX_BYTES).await
+            {
+                Ok(prefix) => prefix,
+                Err(error) => {
+                    failures.push(format!("{}: {error}", attachment.remote_url));
+                    continue;
+                }
+            };
+        let Some((width, height)) = image_dimensions(&attachment.content_type, &prefix) else {
+            continue;
+        };
+        let bindings = [
+            D1Type::Integer(width as i32),
+            D1Type::Integer(height as i32),
+            D1Type::Text(&attachment.id),
+        ];
+        db.prepare(
+            "UPDATE remote_status_attachments SET width = ?1, height = ?2
+             WHERE id = ?3 AND (width IS NULL OR height IS NULL)",
+        )
+        .bind_refs(bindings.iter())?
+        .run()
+        .await?;
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::RustError(format!(
+            "failed to read remote image dimensions: {}",
+            failures.join("; ")
+        )))
+    }
+}
+
 // ─── Payload helpers used from call sites ────────────────────────────────────
 
 pub(crate) fn card_unfurl_payload(status_kind: &str, status_id: &str) -> String {
@@ -544,6 +604,10 @@ pub(crate) fn card_unfurl_payload(status_kind: &str, status_id: &str) -> String 
 
 pub(crate) fn resolve_in_reply_to_payload(remote_status_id: &str) -> String {
     serde_json::json!({ "remote_status_id": remote_status_id }).to_string()
+}
+
+pub(crate) fn remote_media_dimensions_payload(status_id: &str) -> String {
+    serde_json::json!({ "status_id": status_id }).to_string()
 }
 
 pub(crate) fn remote_context_fetch_payload(uri: &str) -> String {
@@ -559,6 +623,13 @@ mod tests {
         let report = BackgroundJobReclaimReport::default();
         assert_eq!(report.requeued, 0);
         assert_eq!(report.failed, 0);
+    }
+
+    #[test]
+    fn remote_media_dimensions_payload_round_trips_the_status_id() {
+        let payload = remote_media_dimensions_payload("status-1");
+        let parsed: RemoteMediaDimensionsPayload = serde_json::from_str(&payload).unwrap();
+        assert_eq!(parsed.status_id, "status-1");
     }
 
     #[test]
