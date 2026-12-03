@@ -14,6 +14,7 @@ use crate::background_jobs::{
     JOB_CARD_UNFURL, JOB_REMOTE_STATUS_NOTIFY, JOB_RESOLVE_IN_REPLY_TO, card_unfurl_payload,
     enqueue_and_run_background_job_soon, resolve_in_reply_to_payload, soft_enqueue_background_job,
 };
+use crate::conversation_store::file_remote_direct_status;
 use crate::custom_emojis::extract_federated_emojis_from_activitypub_object;
 use crate::federation::{RemoteActorProfile, instance_domain_blocks};
 use crate::id_utils::generate_entity_id;
@@ -186,6 +187,15 @@ pub(crate) async fn upsert_remote_status(
 
     let status = reload_upserted_remote_status(db, &intent).await?;
     let attachments = replace_remote_status_dependents(db, config, &status, object).await?;
+    // Filing is secondary to storing the status: a failure here must not
+    // reject the delivery or skip its notification.
+    if let Err(error) = file_remote_direct_status(db, &status, env.is_some()).await {
+        crate::observability::log_json_event(serde_json::json!({
+            "event": "remote_direct_conversation_failed",
+            "status_id": status.id,
+            "error": error.to_string(),
+        }));
+    }
 
     // Compute card from plain text + attachments and persist it.
     let card_json = build_remote_status_card_value(&status.plain_text(), &attachments)
