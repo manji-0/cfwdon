@@ -165,13 +165,7 @@ pub(crate) async fn tag_timeline_response(req: Request, ctx: RouteContext<()>) -
     .await?;
 
     with_d1_bookmark(
-        timeline_response_from_entries(
-            &req,
-            viewer.map(|viewer| viewer.id()),
-            limit,
-            cursor.forward,
-            entries,
-        )?,
+        timeline_response_from_entries(&req, limit, cursor.forward, entries)?,
         &session,
     )
 }
