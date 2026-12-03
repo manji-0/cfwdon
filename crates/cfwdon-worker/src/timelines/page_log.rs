@@ -1,14 +1,15 @@
 //! Diagnostic log of each served timeline page.
 //!
-//! A client stops paging the home timeline: it re-requests the same `max_id`
-//! about ten times and never moves on, although every response carries the
-//! same 20 statuses and a `next` link. The suspicion is that the client
-//! orders ids the Mastodon way (longer is newer, then string order) while
-//! status ids here are random hex. One `timeline_page` line per page records
-//! the ids in served order and how that ordering disagrees with time order;
-//! a page re-requested three times within a minute is dumped once with its
-//! per-status field types (`timeline_page_repeated`). Remove once the cause
-//! is found.
+//! SocialHub stops paging the home timeline: it re-requests the same
+//! `max_id` a few times and never moves on, although every response carries
+//! the same statuses and a correct `next` link. Its Mastodon library takes
+//! the next `max_id` from the link as an opaque string, so id ordering is
+//! ruled out; re-sending the old cursor is what it does when decoding or
+//! mapping a page throws. One `timeline_page` line per page records the ids
+//! and Link; a page re-requested three times within a minute is dumped once
+//! (`timeline_page_repeated`) with, per status, the field types and the
+//! values that library rejects (see [`client_checks`]). No text is logged.
+//! Remove once the cause is found.
 use super::TimelineEntry;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -129,6 +130,190 @@ fn field_types(value: &Value) -> Value {
         .map_or(json!(type_name(value)), Value::Object)
 }
 
+/// Visibility values SocialHub's Mastodon library maps; any other throws.
+const KNOWN_VISIBILITIES: [&str; 4] = ["public", "unlisted", "private", "direct"];
+
+/// Account fields SocialHub's Mastodon library requires as non-null strings.
+const ACCOUNT_REQUIRED_STRINGS: [&str; 9] = [
+    "id",
+    "username",
+    "acct",
+    "url",
+    "display_name",
+    "note",
+    "avatar",
+    "header",
+    "created_at",
+];
+
+/// Account counters the same library decodes as integers.
+const ACCOUNT_COUNTS: [&str; 3] = ["followers_count", "following_count", "statuses_count"];
+
+/// Status fields the same library requires as non-null strings.
+const STATUS_REQUIRED_STRINGS: [&str; 6] = [
+    "id",
+    "uri",
+    "created_at",
+    "content",
+    "visibility",
+    "spoiler_text",
+];
+
+/// `YYYY-MM-DDTHH:MM:SS`, optional fraction, then `Z` or `+HH:MM`: the
+/// RFC 3339 form an ISO 8601 instant parser accepts.
+fn is_rfc3339_instant(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let digits = |range: std::ops::Range<usize>| {
+        bytes
+            .get(range)
+            .is_some_and(|part| part.iter().all(u8::is_ascii_digit))
+    };
+    let at = |index: usize, byte: u8| bytes.get(index) == Some(&byte);
+    if !(digits(0..4)
+        && at(4, b'-')
+        && digits(5..7)
+        && at(7, b'-')
+        && digits(8..10)
+        && at(10, b'T')
+        && digits(11..13)
+        && at(13, b':')
+        && digits(14..16)
+        && at(16, b':')
+        && digits(17..19))
+    {
+        return false;
+    }
+    let mut rest = &text[19..];
+    if let Some(fraction) = rest.strip_prefix('.') {
+        let length = fraction.bytes().take_while(u8::is_ascii_digit).count();
+        if length == 0 {
+            return false;
+        }
+        rest = &fraction[length..];
+    }
+    if rest == "Z" {
+        return true;
+    }
+    let offset = rest.as_bytes();
+    offset.len() == 6
+        && matches!(offset[0], b'+' | b'-')
+        && offset[1..3].iter().all(u8::is_ascii_digit)
+        && offset[3] == b':'
+        && offset[4..6].iter().all(u8::is_ascii_digit)
+}
+
+/// Keys of `object` from `required` whose value is missing or not a string.
+fn not_strings(object: &Value, required: &[&str]) -> Vec<String> {
+    required
+        .iter()
+        .filter(|key| !object.get(**key).is_some_and(Value::is_string))
+        .map(|key| (*key).to_owned())
+        .collect()
+}
+
+/// Every key seen across the elements of an array, with the types it held.
+fn element_types(value: Option<&Value>) -> Value {
+    let mut types = Map::new();
+    for element in value.and_then(Value::as_array).into_iter().flatten() {
+        let Some(fields) = element.as_object() else {
+            types.insert("(element)".to_owned(), json!(type_name(element)));
+            continue;
+        };
+        for (key, field) in fields {
+            let seen = types.entry(key.clone()).or_insert_with(|| json!([]));
+            let name = json!(type_name(field));
+            if let Some(list) = seen.as_array_mut()
+                && !list.contains(&name)
+            {
+                list.push(name);
+            }
+        }
+    }
+    Value::Object(types)
+}
+
+/// Elements of an array whose `key` is missing or not a string.
+fn elements_missing_string(value: Option<&Value>, key: &str) -> usize {
+    value
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|element| !element.get(key).is_some_and(Value::is_string))
+        .count()
+}
+
+/// Lowercase names of the HTML elements in `html`, without attributes or
+/// text, so a parser failure can be tied to markup without logging content.
+fn html_tag_names(html: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    for (index, _) in html.match_indices('<') {
+        let after = html[index + 1..].trim_start_matches('/');
+        let name = after
+            .chars()
+            .take_while(char::is_ascii_alphanumeric)
+            .collect::<String>()
+            .to_ascii_lowercase();
+        let name = if name.is_empty() {
+            "(bare <)".to_owned()
+        } else {
+            name
+        };
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names.sort();
+    names
+}
+
+/// The values SocialHub's Mastodon library (kmastodon decoding, planetlink
+/// mapping) rejects, for one status. Enum values and type names only.
+fn client_checks(status: &Value) -> Value {
+    let account = status.get("account").unwrap_or(&Value::Null);
+    let visibility = status.get("visibility").and_then(Value::as_str);
+    let content = status.get("content").and_then(Value::as_str);
+    let account_counts = ACCOUNT_COUNTS
+        .iter()
+        .map(|key| {
+            (
+                (*key).to_owned(),
+                json!(account.get(*key).map_or("missing", type_name)),
+            )
+        })
+        .collect::<Map<_, _>>();
+    json!({
+        "status_not_string": not_strings(status, &STATUS_REQUIRED_STRINGS),
+        "visibility": visibility,
+        "visibility_known": visibility.is_some_and(|value| KNOWN_VISIBILITIES.contains(&value)),
+        "created_at_rfc3339": status
+            .get("created_at")
+            .and_then(Value::as_str)
+            .is_some_and(is_rfc3339_instant),
+        "account_type": type_name(account),
+        "account_not_string": not_strings(account, &ACCOUNT_REQUIRED_STRINGS),
+        "account_field_values_not_string": elements_missing_string(account.get("fields"), "value"),
+        "account_emoji_shortcodes_not_string": elements_missing_string(account.get("emojis"), "shortcode"),
+        "account_counts": account_counts,
+        "emoji_shortcodes_not_string": elements_missing_string(status.get("emojis"), "shortcode"),
+        "media_types": status
+            .get("media_attachments")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|media| media.get("type").cloned().unwrap_or(Value::Null))
+            .collect::<Vec<_>>(),
+        "mentions": element_types(status.get("mentions")),
+        "tags": element_types(status.get("tags")),
+        "filtered": element_types(status.get("filtered")),
+        "application": status.get("application").map(field_types),
+        "card": status.get("card").filter(|card| !card.is_null()).map(field_types),
+        "poll": status.get("poll").filter(|poll| !poll.is_null()).map(field_types),
+        "content_chars": content.map(|text| text.chars().count()),
+        "content_tags": content.map(html_tag_names),
+        "spoiler_text_chars": status.get("spoiler_text").and_then(Value::as_str).map(|text| text.chars().count()),
+    })
+}
+
 /// One status of a repeated page, without its text: ids, timestamps, the
 /// type of every top-level field, and the same for a boosted status.
 fn status_shape((sort_key, cursor_id, value): &TimelineEntry) -> Value {
@@ -145,10 +330,12 @@ fn status_shape((sort_key, cursor_id, value): &TimelineEntry) -> Value {
             .collect::<Map<_, _>>(),
         "media_count": value.get("media_attachments").and_then(Value::as_array).map(Vec::len),
         "fields": field_types(value),
+        "checks": client_checks(value),
         "reblog": reblog.map(|reblog| json!({
             "id": reblog.get("id"),
             "created_at": reblog.get("created_at"),
             "fields": field_types(reblog),
+            "checks": client_checks(reblog),
         })),
     })
 }
@@ -372,5 +559,52 @@ mod tests {
         assert_eq!(shape["fields"]["poll"], json!("null"));
         assert_eq!(shape["id_type"], json!("string"));
         assert!(!shape.to_string().contains("secret"));
+    }
+
+    #[test]
+    fn rfc3339_instants_accept_what_an_iso_parser_reads() {
+        assert!(is_rfc3339_instant("2026-12-02T10:11:11.007Z"));
+        assert!(is_rfc3339_instant("2026-12-02T10:11:11Z"));
+        assert!(is_rfc3339_instant("2026-12-02T10:11:11.123456+09:00"));
+        assert!(!is_rfc3339_instant("2026-12-02 10:11:11"));
+        assert!(!is_rfc3339_instant("2026-12-02T10:11:11"));
+        assert!(!is_rfc3339_instant("2026-12-02T10:11:11.Z"));
+        assert!(!is_rfc3339_instant(""));
+    }
+
+    #[test]
+    fn client_checks_flag_values_the_client_rejects_without_text() {
+        let checks = client_checks(&json!({
+            "id": "a",
+            "uri": "https://example.com/a",
+            "created_at": "2026-12-02 10:11:11",
+            "content": "<p>secret <a href=\"x\">link</a><br/>3 < 4</p>",
+            "visibility": "local",
+            "spoiler_text": null,
+            "account": {
+                "id": "1", "username": "alice", "acct": "alice", "url": null,
+                "display_name": "Alice", "note": "", "avatar": "a", "header": "h",
+                "created_at": "2026-01-01T00:00:00.000Z",
+                "fields": [{ "name": "web", "value": null }, { "name": "x", "value": "y" }],
+                "emojis": [{ "shortcode": null }],
+                "followers_count": "3",
+            },
+            "emojis": [],
+            "media_attachments": [{ "type": "image" }, { "type": null }],
+            "tags": [{ "name": "t", "history": [{ "uses": "1" }] }],
+        }));
+        assert_eq!(checks["status_not_string"], json!(["spoiler_text"]));
+        assert_eq!(checks["visibility_known"], json!(false));
+        assert_eq!(checks["created_at_rfc3339"], json!(false));
+        assert_eq!(checks["account_not_string"], json!(["url"]));
+        assert_eq!(checks["account_field_values_not_string"], json!(1));
+        assert_eq!(checks["account_emoji_shortcodes_not_string"], json!(1));
+        assert_eq!(checks["account_counts"]["followers_count"], json!("string"));
+        assert_eq!(checks["account_counts"]["statuses_count"], json!("missing"));
+        assert_eq!(checks["media_types"], json!(["image", null]));
+        assert_eq!(checks["tags"]["history"], json!(["array"]));
+        assert_eq!(checks["content_tags"], json!(["(bare <)", "a", "br", "p"]));
+        let text = checks.to_string();
+        assert!(!text.contains("secret") && !text.contains("Alice") && !text.contains("link"));
     }
 }
