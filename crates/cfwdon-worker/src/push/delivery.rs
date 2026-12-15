@@ -247,28 +247,14 @@ async fn build_push_request(
         .web_push_vapid_private_key
         .as_deref()
         .ok_or_else(|| Error::RustError("missing WEB_PUSH_VAPID_PRIVATE_KEY".to_owned()))?;
-    let key_pair =
-        ES256KeyPair::from_bytes(&decode_urlsafe_bytes(private_key, "VAPID private key")?)
-            .map_err(|error| {
-                Error::RustError(format!("failed to load VAPID private key: {error}"))
-            })?;
-    let subject = vapid_subject(config);
-    let builder = WebPushBuilder::new(
-        endpoint
-            .parse()
-            .map_err(|error| Error::RustError(format!("invalid push endpoint URL: {error}")))?,
-        PublicKey::from_sec1_bytes(&decode_urlsafe_bytes(
-            p256dh_key,
-            "subscription public key",
-        )?)
-        .map_err(|error| Error::RustError(format!("failed to load push public key: {error}")))?,
-        Auth::clone_from_slice(&decode_urlsafe_bytes(auth_key, "subscription auth secret")?),
-    )
-    .with_vapid(&key_pair, &subject);
-
-    let http_request = builder
-        .build(payload)
-        .map_err(|error| Error::RustError(format!("failed to build push request: {error}")))?;
+    let http_request = encode_push_request(
+        private_key,
+        &vapid_subject(config),
+        endpoint,
+        p256dh_key,
+        auth_key,
+        payload,
+    )?;
 
     let headers = Headers::new();
     for (name, value) in http_request.headers() {
@@ -282,6 +268,45 @@ async fn build_push_request(
 
     let body = http_request.body().to_vec();
     Ok((http_request.uri().to_string(), headers, body))
+}
+
+fn encode_push_request(
+    vapid_private_key: &str,
+    subject: &str,
+    endpoint: &str,
+    p256dh_key: &str,
+    auth_key: &str,
+    payload: Vec<u8>,
+) -> Result<http::Request<Vec<u8>>> {
+    let key_pair = ES256KeyPair::from_bytes(&decode_urlsafe_bytes(
+        vapid_private_key,
+        "VAPID private key",
+    )?)
+    .map_err(|error| Error::RustError(format!("failed to load VAPID private key: {error}")))?;
+    let auth: Auth = decode_urlsafe_bytes(auth_key, "subscription auth secret")?
+        .try_into()
+        .map_err(|bytes: Vec<u8>| {
+            Error::RustError(format!(
+                "push auth secret must be 16 bytes, got {}",
+                bytes.len()
+            ))
+        })?;
+    let builder = WebPushBuilder::new(
+        endpoint
+            .parse()
+            .map_err(|error| Error::RustError(format!("invalid push endpoint URL: {error}")))?,
+        PublicKey::from_sec1_bytes(&decode_urlsafe_bytes(
+            p256dh_key,
+            "subscription public key",
+        )?)
+        .map_err(|error| Error::RustError(format!("failed to load push public key: {error}")))?,
+        auth,
+    )
+    .with_vapid(&key_pair, subject);
+
+    builder
+        .build(payload)
+        .map_err(|error| Error::RustError(format!("failed to build push request: {error}")))
 }
 
 async fn send_push_request(endpoint: String, headers: Headers, body: Vec<u8>) -> Result<()> {
@@ -595,4 +620,110 @@ pub(crate) async fn send_poll_end_notifications(
     )
     .await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use web_push_native::jwt_simple::prelude::{ECDSAP256PublicKeyLike, NoCustomClaims};
+    use web_push_native::p256::SecretKey;
+    use web_push_native::p256::elliptic_curve::sec1::ToSec1Point;
+
+    const SUBJECT: &str = "mailto:admin@example.com";
+    const ENDPOINT: &str = "https://push.example/subscription/abc";
+
+    struct Subscriber {
+        secret: SecretKey,
+        auth: Auth,
+    }
+
+    impl Subscriber {
+        fn new() -> Self {
+            Self {
+                secret: SecretKey::from_slice(&[0x42; 32]).unwrap(),
+                auth: [0x07; 16],
+            }
+        }
+
+        fn p256dh(&self) -> String {
+            URL_SAFE_NO_PAD.encode(self.secret.public_key().to_sec1_point(false).to_bytes())
+        }
+
+        fn auth(&self) -> String {
+            URL_SAFE_NO_PAD.encode(self.auth)
+        }
+    }
+
+    fn vapid_key_pair() -> ES256KeyPair {
+        ES256KeyPair::from_bytes(&[0x24; 32]).unwrap()
+    }
+
+    fn encode(
+        subscriber: &Subscriber,
+        auth: &str,
+        payload: &[u8],
+    ) -> Result<http::Request<Vec<u8>>> {
+        encode_push_request(
+            &URL_SAFE_NO_PAD.encode(vapid_key_pair().to_bytes()),
+            SUBJECT,
+            ENDPOINT,
+            &subscriber.p256dh(),
+            auth,
+            payload.to_vec(),
+        )
+    }
+
+    fn header<'a>(request: &'a http::Request<Vec<u8>>, name: &str) -> &'a str {
+        request.headers()[name].to_str().unwrap()
+    }
+
+    #[test]
+    fn encode_push_request_encrypts_payload_for_the_subscriber() {
+        let subscriber = Subscriber::new();
+        let payload = br#"{"type":"mention"}"#;
+
+        let request = encode(&subscriber, &subscriber.auth(), payload).unwrap();
+
+        assert_eq!(request.uri(), ENDPOINT);
+        assert_eq!(header(&request, "content-encoding"), "aes128gcm");
+        let decrypted =
+            web_push_native::decrypt(request.into_body(), &subscriber.secret, &subscriber.auth)
+                .unwrap();
+        assert_eq!(decrypted, payload);
+    }
+
+    #[test]
+    fn encode_push_request_signs_vapid_token_for_the_push_service() {
+        let subscriber = Subscriber::new();
+
+        let request = encode(&subscriber, &subscriber.auth(), b"{}").unwrap();
+
+        let authorization = header(&request, "authorization");
+        let token = authorization
+            .strip_prefix("vapid t=")
+            .and_then(|rest| rest.split(", k=").next())
+            .unwrap();
+        let claims = vapid_key_pair()
+            .public_key()
+            .verify_token::<NoCustomClaims>(token, None)
+            .unwrap();
+        assert_eq!(claims.subject.as_deref(), Some(SUBJECT));
+        assert!(
+            claims
+                .audiences
+                .unwrap()
+                .contains(&std::collections::HashSet::from([
+                    "https://push.example".to_owned()
+                ]))
+        );
+    }
+
+    #[test]
+    fn encode_push_request_rejects_auth_secret_of_wrong_length() {
+        let subscriber = Subscriber::new();
+
+        let error = encode(&subscriber, &URL_SAFE_NO_PAD.encode([0x07; 15]), b"{}").unwrap_err();
+
+        assert!(error.to_string().contains("16 bytes, got 15"), "{error}");
+    }
 }
