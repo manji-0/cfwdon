@@ -56,41 +56,41 @@ just test
 just ci
 ```
 
-`just ci` runs the full local gate (web UI, server, and the wrangler dry-run). Split targets are also available:
+`just ci` runs the full local gate (web UI, server, and the `cf deploy` dry-run). Split targets are also available:
 
 ```sh
 just ci-web-ui
 just ci-server
-just ci-wrangler-dry-run
+just ci-deploy-dry-run
 ```
 
 GitHub Actions runs `web-ui` and `server` on separate runners in parallel. The aggregate `CI / ci` job still reports overall success.
 
-| Event | `web-ui` | `server` (`ci-server`) | `wrangler deploy --dry-run` |
+| Event | `web-ui` | `server` (`ci-server`) | `cf deploy --dry-run` |
 | --- | --- | --- | --- |
 | Pull request to `main` | yes | yes | no |
 | Push to `main` | yes | yes | yes |
 | `workflow_dispatch` | yes | yes | yes |
 
-In GitHub Actions the `server` job installs Nix (`nixbuild/nix-quick-install-action`), restores the Nix store from the Actions cache (`nix-community/cache-nix-action`, keyed on `flake.nix`, `flake.lock`, and `rust-toolchain.toml`; only non-PR runs save or purge it), configures [nixbuild.net](../operations/nixbuild-net.md) when the `NIXBUILD_TOKEN` secret is set, loads the flake dev shell into later steps (`nicknovitski/nix-develop`), and then runs `just ci-server` and, outside pull requests, `just ci-wrangler-dry-run`.
+In GitHub Actions the `server` job installs Nix (`nixbuild/nix-quick-install-action`), restores the Nix store from the Actions cache (`nix-community/cache-nix-action`, keyed on `flake.nix`, `flake.lock`, and `rust-toolchain.toml`; only non-PR runs save or purge it), configures [nixbuild.net](../operations/nixbuild-net.md) when the `NIXBUILD_TOKEN` secret is set, loads the flake dev shell into later steps (`nicknovitski/nix-develop`), and then runs `just ci-server` and, outside pull requests, `just ci-deploy-dry-run`.
 
-`ci-server` (PRs and `main`) is `cargo fmt --check`, native clippy `--all-targets`, wasm clippy, `cargo test --workspace`, and the Python `scripts/check_migrations.py`, `scripts/check_query_plans.py`, `scripts/check_module_layers.py`, and `scripts/check_pending_account_guard.py` checks. The GitHub `web-ui` job is `pnpm run check`, `pnpm test`, `pnpm run build`, plus `node --test scripts/lib/*.test.mjs`; the `just ci-web-ui` recipe omits that last step, so run it yourself after changing `scripts/lib/`. `wrangler deploy --dry-run` stays off pull requests.
+`ci-server` (PRs and `main`) is `cargo fmt --check`, native clippy `--all-targets`, wasm clippy, `cargo test --workspace`, and the Python `scripts/check_migrations.py`, `scripts/check_query_plans.py`, `scripts/check_module_layers.py`, and `scripts/check_pending_account_guard.py` checks. The GitHub `web-ui` job is `pnpm run check`, `pnpm test`, `pnpm run build`, plus `node --test scripts/lib/*.test.mjs`; the `just ci-web-ui` recipe omits that last step, so run it yourself after changing `scripts/lib/`. `cf deploy --dry-run` stays off pull requests.
 
 Jobs do not use path filters: a skipped `web-ui` or `server` is not `success`, so the aggregator would fail. Concurrent runs cancel in-progress work for the same pull request only; `main` is not cancelled.
 
-**Required status check:** require the aggregator **`CI / ci`** (workflow `CI`, job `ci`) in branch protection or a ruleset. This repository workflow cannot set that. Do not require a check named Wrangler dry-run; that is a step of `server`, not a job. Do not require `web-ui` and `server` separately unless skipped jobs are also treated as passing.
+**Required status check:** require the aggregator **`CI / ci`** (workflow `CI`, job `ci`) in branch protection or a ruleset. This repository workflow cannot set that. Do not require a check named cf deploy dry-run; that is a step of `server`, not a job. Do not require `web-ui` and `server` separately unless skipped jobs are also treated as passing.
 
 `just ci` currently runs:
 
 - `ci-web-ui`: `pnpm install --frozen-lockfile`, `pnpm run check`, `pnpm test`, and `pnpm run build` in `web-ui`
 - `ci-server`: `cargo fmt --all --check`, `cargo clippy` native `--all-targets` and wasm32, `cargo test --workspace`, then `scripts/check_migrations.py`, `scripts/check_query_plans.py`, `scripts/check_module_layers.py`, and `scripts/check_pending_account_guard.py` (plus its `--self-test`)
-- `ci-wrangler-dry-run`: `WRANGLER_LOG=error wrangler deploy --dry-run`
+- `ci-deploy-dry-run`: `npm ci` at the repository root, then `cf deploy --dry-run` with the `cf` and `wrangler` versions pinned in the root `package.json`
 
 `admin-ui` has no CI job or tests; `npm run check` there runs `svelte-check` if you change it.
 
 `just check` remains a local wasm `cargo check`. CI does not run it before wasm clippy.
 
-Use `just ci` as the minimum local gate before sending a change. GitHub PR CI does not run the wrangler dry-run; run `just ci-wrangler-dry-run` locally if the Worker build command or `wrangler.toml` changed.
+Use `just ci` as the minimum local gate before sending a change. GitHub PR CI does not run the deploy dry-run; run `just ci-deploy-dry-run` locally if the Worker build command, `cloudflare.config.ts`, or `wrangler.config.ts` changed.
 
 ## Worker Module Layers
 

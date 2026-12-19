@@ -1,5 +1,6 @@
 /target
 /.wrangler
+/.cloudflare
 /node_modules
 /crates/cfwdon-worker/build
 /dist

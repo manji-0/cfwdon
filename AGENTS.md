@@ -65,6 +65,7 @@ For a fresh clone, start with:
 - `docs/reference/configuration.md`
 - `docs/operations/cloudflare-deploy.md`
 - `wrangler.toml.example`
+- `cloudflare.config.ts` and `wrangler.config.ts` (production deploy config for `just deploy` / `cf deploy`)
 
 Do not commit private Cloudflare values, Access audience values, API keys, or push private keys into templates or docs.
 

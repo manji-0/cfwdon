@@ -7,7 +7,7 @@ The project is still early software. The current focus is making the Mastodon AP
 ## Status
 
 - Rust workspace with `cfwdon-core`, `cfwdon-domain`, `cfwdon-models`, and `cfwdon-worker`
-- Cloudflare Worker deployment through `wrangler`
+- Cloudflare Worker deployment through the `cf` CLI (`just deploy`)
 - D1 migrations plus R2, KV, Queue, and Durable Object (`StreamHub`) bindings
 - Web UI (`web-ui/`, React) at `/app` and admin UI (`admin-ui/`, Svelte) at `/admin`, served as Workers static assets
 - Mastodon API compatibility inventory generated from upstream routes
@@ -40,7 +40,7 @@ For the full catalog and worked examples, see [Model Refinement Mapping](docs/re
 
 - [Nix](https://nixos.org/download/) with flakes enabled (`experimental-features = nix-command flakes`)
 - Cloudflare account access for Workers, D1, R2, KV, and Queues operations
-- `wrangler` authentication for deploys and remote resource changes
+- `cf` authentication (`npx cf auth login`) for deploys, and `wrangler` authentication for remote resource changes
 
 The development shell installs the Rust toolchain, `wasm32-unknown-unknown`, `wrangler`, `worker-build`, `wasm-bindgen-cli`, `binaryen`, Node.js, `pnpm`, and supporting tools declared in [flake.nix](flake.nix). Tasks are [just](https://just.systems/) recipes in the [justfile](justfile).
 

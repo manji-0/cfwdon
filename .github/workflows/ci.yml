@@ -138,12 +138,12 @@ jobs:
         run: just ci-server
 
       # wasm clippy stays in ci-server (PRs included). worker-build --release
-      # dry-run is ~3 min and only needs to catch wrangler.toml / wasm-opt
-      # breakage on main, or on-demand via workflow_dispatch. Do not run
-      # wrangler deploy --dry-run on pull_request.
-      - name: Wrangler dry-run
+      # dry-run is ~3 min and only needs to catch cloudflare.config.ts /
+      # wasm-opt breakage on main, or on-demand via workflow_dispatch. Do not
+      # run cf deploy --dry-run on pull_request.
+      - name: cf deploy dry-run
         if: github.event_name != 'pull_request'
-        run: just ci-wrangler-dry-run
+        run: just ci-deploy-dry-run
 
   ci:
     name: ci

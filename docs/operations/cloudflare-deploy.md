@@ -15,7 +15,7 @@ For Worker bindings, environment variables, secrets, and D1/Worker placement, se
 - A Queue named `cfwdon-outbox-process`, bound as the producer `OUTBOX_PROCESS_QUEUE` (the same Worker is its consumer)
 - A public custom domain for media objects, referenced by `MEDIA_PUBLIC_BASE_URL`
 
-The `STREAM_HUB` Durable Object (class `StreamHub`), the `ASSETS` static assets binding, and the two cron triggers need no separate provisioning. They come from `wrangler.toml.example` (`[[durable_objects.bindings]]` plus the `[[migrations]]` entry tagged `v1`, `[assets]`, and `[triggers] crons`), and the Durable Object class is created on the first `wrangler deploy`.
+The `STREAM_HUB` Durable Object (class `StreamHub`), the `ASSETS` static assets binding, and the two cron triggers need no separate provisioning. They come from `cloudflare.config.ts` (the `StreamHub` and `RateLimitCounter` entries in `worker.exports`, `worker.assets`, and `worker.triggers`), and the Durable Object classes are created on the first `cf deploy`. A fresh instance can start from `wrangler.toml.example` and generate its `cloudflare.config.ts` and `wrangler.config.ts` with `npx cf migrate --wrangler-config wrangler.toml`; remove `preview_id` from the KV entries first, since `cf migrate` does not carry it.
 
 ## Provisioning Steps
 <!-- constrained-by ../reference/configuration.md#public-instance-vars -->
@@ -102,11 +102,13 @@ The `STREAM_HUB` Durable Object (class `StreamHub`), the `ASSETS` static assets 
 
    `ACCOUNT_PRIVATE_KEY_ENCRYPTION_KEY` protects account ActivityPub private keys (see [Secret Handling](../reference/configuration.md#secret-handling)). Only set the other secrets for features you enable.
 
-10. Apply migrations to the remote D1 database.
+10. Apply migrations to the remote D1 database. `cf` takes the database id, which is the `DB` binding's `id` in `cloudflare.config.ts`.
 
    ```sh
-   wrangler d1 migrations apply DB --remote
+   npx cf d1 migrations apply <database-id>
    ```
+
+   `just deploy` (step 14) applies pending migrations on every later deploy.
 
 11. Backfill deployed secret storage after migrations.
 <!-- constrained-by ../reference/configuration.md#secret-handling -->
@@ -125,25 +127,28 @@ The `STREAM_HUB` Durable Object (class `StreamHub`), the `ASSETS` static assets 
     nix develop -c just ci
     ```
 
-13. Build the UI bundles so deploy does not upload the fallback HTML shells.
+13. Authenticate the `cf` CLI once per machine. `cf` and the `wrangler` it delegates builds to are pinned in the root `package.json`; `just deploy` installs them with `npm ci`.
 
     ```sh
-    (cd web-ui && pnpm install && pnpm run build)
-    (cd admin-ui && npm install && npm run build)
+    npx cf auth login
     ```
 
-    `wrangler deploy` stages `web-ui/dist` into `assets/app` and `admin-ui/dist` into `assets/admin`. Missing dist directories fall back to placeholder HTML.
+    In CI or other non-interactive shells, set `CLOUDFLARE_API_TOKEN` instead.
 
 14. Deploy the Worker.
 <!-- derived-from ../getting-started/development.md#wrangler-rustc-path -->
 
-    From `nix develop` (or run `nix develop -c wrangler deploy`):
+    From `nix develop` (or run `nix develop -c just deploy`):
 
     ```sh
-    wrangler deploy
+    just deploy
     ```
 
-    The Worker `[build]` command checks that the `rustc` on PATH has the `wasm32-unknown-unknown` target (the Nix dev shell toolchain does) and uses `worker-build --release` (wasm-opt). Local `wrangler dev` (`just worker-dev`, or `WRANGLER_DEV=1`) is the only path that switches to `--dev`. Outside the dev shell the build fails early and points at `nix develop`.
+    `just deploy` runs `scripts/deploy.mjs`, which builds `web-ui` and `admin-ui`, applies pending D1 migrations with `cf d1 migrations apply`, and then runs `cf deploy`. Migrations go first because a new Worker may read columns they add. `just deploy --dry-run` builds and checks everything without touching D1 or uploading.
+
+    `cf deploy` reads `cloudflare.config.ts` for bindings, triggers, and Durable Object exports, and `wrangler.config.ts` for the build command and assets directory. The build stages `web-ui/dist` into `assets/app` and `admin-ui/dist` into `assets/admin`; missing dist directories fall back to placeholder HTML. `wrangler.toml` remains only for local Wrangler tooling (`just worker-dev`, query-count, the D1 backup workflow), so a binding change goes into both files.
+
+    The Worker build command checks that the `rustc` on PATH has the `wasm32-unknown-unknown` target (the Nix dev shell toolchain does) and uses `worker-build --release` (wasm-opt). Local `wrangler dev` (`just worker-dev`, or `WRANGLER_DEV=1`) is the only path that switches to `--dev`. Outside the dev shell the build fails early and points at `nix develop`.
 
     A deploy restarts Stream Hub Durable Objects and closes hibernating WebSockets.
     Clients reconnect; this is expected and is logged as

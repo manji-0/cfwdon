@@ -31,10 +31,17 @@ ci-server: fmt-check clippy test
     python3 scripts/check_pending_account_guard.py
     python3 scripts/check_pending_account_guard.py --self-test
 
-ci-wrangler-dry-run:
-    WRANGLER_LOG=error wrangler deploy --dry-run
+# Build the Worker with the cf CLI and check it without uploading.
+ci-deploy-dry-run:
+    npm ci --no-audit --no-fund
+    CF_QUIET=1 npx cf deploy --dry-run
 
-ci: ci-web-ui ci-server ci-wrangler-dry-run
+ci: ci-web-ui ci-server ci-deploy-dry-run
+
+# Production deploy: UI bundles, pending D1 migrations, then `cf deploy`.
+# Needs `cf auth login` (or CLOUDFLARE_API_TOKEN). `--dry-run` skips D1 and upload.
+deploy *args:
+    node scripts/deploy.mjs {{args}}
 
 worker-dev *args:
     node scripts/run_worker_dev.mjs {{args}}

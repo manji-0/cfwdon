@@ -1,0 +1,12 @@
+{
+  "name": "cfwdon",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy": "node scripts/deploy.mjs"
+  },
+  "devDependencies": {
+    "cf": "1.2.0",
+    "wrangler": "4.176.0"
+  }
+}
