@@ -248,7 +248,7 @@ pub(super) async fn build_remote_status_response_inner(
         include_quote,
     )
     .await?;
-    response.apply_remote_details(details);
+    response.apply_remote_details(details, config);
     if !response.media_attachments.is_empty() {
         response.card = None;
     }

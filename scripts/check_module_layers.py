@@ -31,6 +31,7 @@ FOUNDATION = {
     "app_cache",
     "auth",
     "content_helpers",
+    "content_links",
     "crypto_keys",
     "d1_metrics",
     "db_session",

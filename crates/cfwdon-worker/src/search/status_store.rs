@@ -52,7 +52,12 @@ const REMOTE_STATUS_SEARCH_SELECT: &str = "SELECT
              LEFT JOIN remote_status_counts rsc ON rsc.remote_status_id = rs.id";
 
 const LOCAL_STATUS_SEARCH_COLUMNS: &[&str] = &["text_content", "spoiler_text"];
-const REMOTE_STATUS_SEARCH_COLUMNS: &[&str] = &["content_html", "spoiler_text"];
+/// Remote `content_html` keeps anchor markup, so match its stripped
+/// `text_content`; rows stored before migration `108` only have the HTML.
+const REMOTE_STATUS_SEARCH_COLUMNS: &[&str] = &[
+    "CASE WHEN rs.text_content <> '' THEN rs.text_content ELSE rs.content_html END",
+    "spoiler_text",
+];
 
 fn normalized_search_patterns(queries: &[String]) -> Vec<String> {
     let mut patterns = Vec::new();

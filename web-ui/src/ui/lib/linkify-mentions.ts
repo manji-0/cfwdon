@@ -60,24 +60,86 @@ const linkifyMentionsInText = (text: string): string =>
 
 const linkifyText = (text: string): string => linkifyMentionsInText(linkifyHttpsUrls(text));
 
-/** Linkify `https://` URLs and `@user` mentions in sanitized status HTML. */
+const classOf = (tag: string): string[] =>
+  (/\sclass="([^"]*)"/i.exec(tag)?.[1] ?? "").split(/\s+/);
+
+const hrefHost = (tag: string): string | undefined => {
+  const href = /\shref="([^"]*)"/i.exec(tag)?.[1];
+  if (href === undefined) {
+    return undefined;
+  }
+  try {
+    return new URL(href.replace(/&amp;/g, "&")).host;
+  } catch {
+    return undefined;
+  }
+};
+
+/** In-app links replace the href and drop `target`, so they stay in this tab. */
+const withHref = (tag: string, href: string): string =>
+  tag
+    .replace(/\shref="[^"]*"/i, ` href="${escapeHtmlAttr(href)}"`)
+    .replace(/\starget="[^"]*"/i, "");
+
+/**
+ * Point a server-rendered `mention` / `hashtag` anchor at the in-app route,
+ * so it opens inside the web UI instead of the remote profile or tag page.
+ */
+const inAppAnchorTag = (openTag: string, innerText: string): string => {
+  const classes = classOf(openTag);
+  if (classes.includes("hashtag")) {
+    const name = innerText.replace(/^#/, "");
+    return name.length > 0 ? withHref(openTag, AppRoute.absoluteHref(AppRoute.tag(name))) : openTag;
+  }
+  if (classes.includes("mention")) {
+    const username = innerText.replace(/^@/, "").split("@")[0] ?? "";
+    const host = hrefHost(openTag);
+    if (username.length === 0 || host === undefined) {
+      return openTag;
+    }
+    const acct = host === globalThis.location?.host ? username : `${username}@${host}`;
+    return withHref(openTag, mentionHref(acct));
+  }
+  return openTag;
+};
+
+const textOf = (parts: readonly string[]): string =>
+  parts
+    .filter((part) => !part.startsWith("<"))
+    .join("")
+    .replace(/&amp;/g, "&");
+
+/**
+ * Linkify `https://` URLs and `@user` mentions in sanitized status HTML, and
+ * route server-rendered mention and hashtag anchors in-app.
+ */
 export const linkifyMentionsInHtml = (html: string): string => {
-  let inAnchor = 0;
-  return html
-    .split(TAG_OR_TEXT)
-    .map((part) => {
-      if (part.startsWith("<")) {
-        if (isAnchorOpen(part)) {
-          inAnchor += 1;
-        } else if (isAnchorClose(part)) {
-          inAnchor = Math.max(0, inAnchor - 1);
+  const output: string[] = [];
+  let anchor: { openTag: string; parts: string[] } | undefined;
+  let nestedAnchors = 0;
+  for (const part of html.split(TAG_OR_TEXT)) {
+    if (anchor !== undefined) {
+      if (isAnchorOpen(part)) {
+        nestedAnchors += 1;
+      } else if (isAnchorClose(part)) {
+        if (nestedAnchors === 0) {
+          output.push(inAppAnchorTag(anchor.openTag, textOf(anchor.parts)), ...anchor.parts, part);
+          anchor = undefined;
+          continue;
         }
-        return part;
+        nestedAnchors -= 1;
       }
-      if (inAnchor > 0 || part.length === 0) {
-        return part;
-      }
-      return linkifyText(part);
-    })
-    .join("");
+      anchor.parts.push(part);
+      continue;
+    }
+    if (isAnchorOpen(part)) {
+      anchor = { openTag: part, parts: [] };
+      continue;
+    }
+    output.push(part.startsWith("<") || part.length === 0 ? part : linkifyText(part));
+  }
+  if (anchor !== undefined) {
+    output.push(anchor.openTag, ...anchor.parts);
+  }
+  return output.join("");
 };

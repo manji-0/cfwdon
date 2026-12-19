@@ -47,6 +47,7 @@ mod authorized_fetch;
 mod background_jobs;
 mod collections_alpha;
 mod content_helpers;
+mod content_links;
 mod conversation_store;
 mod conversations;
 mod crypto_keys;

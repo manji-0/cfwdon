@@ -1,5 +1,4 @@
 use crate::identity::{instance_base_url, instance_host};
-use crate::time_html::render_status_html;
 use cfwdon_core::AppConfig;
 use cfwdon_domain::{AccountHandle, LocalStatus};
 use std::collections::HashSet;
@@ -27,7 +26,7 @@ pub(crate) fn extract_hashtags_from_text(text: &str) -> Vec<String> {
         }
         if index > 0 {
             let previous = chars[index - 1];
-            if previous.is_ascii_alphanumeric() || previous == '_' {
+            if previous.is_ascii_alphanumeric() || previous == '_' || previous == '&' {
                 index += 1;
                 continue;
             }
@@ -46,6 +45,10 @@ pub(crate) fn extract_hashtags_from_text(text: &str) -> Vec<String> {
             .iter()
             .collect::<String>()
             .to_ascii_lowercase();
+        if tag.bytes().all(|byte| byte.is_ascii_digit()) {
+            index = end;
+            continue;
+        }
         if seen.insert(tag.clone()) {
             tags.push(tag);
         }
@@ -154,15 +157,6 @@ pub(crate) fn strip_html_tags(html: &str) -> String {
     output
 }
 
-/// Convert untrusted federated HTML into safe, escaped paragraph markup.
-///
-/// Mastodon-compatible clients still accept plain `<p>`/`<br>` bodies; stripping
-/// remote tags removes stored XSS while preserving readable text.
-pub(crate) fn sanitize_remote_status_html(html: &str) -> String {
-    let plain = decode_basic_html_entities(&strip_html_tags(html));
-    render_status_html(&plain)
-}
-
 pub(crate) fn sanitize_remote_plain_text(value: &str) -> String {
     decode_basic_html_entities(&strip_html_tags(value))
         .split_whitespace()
@@ -206,24 +200,8 @@ pub(crate) fn tag_url(config: &AppConfig, name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        sanitize_remote_http_url, sanitize_remote_plain_text, sanitize_remote_status_html,
-    };
-
-    #[test]
-    fn sanitize_remote_status_html_relinks_mastodon_urls() {
-        let html = sanitize_remote_status_html(
-            r#"<p>see <a href="https://example.com/a/very/long/path" rel="nofollow noopener" target="_blank"><span class="invisible">https://</span><span class="ellipsis">example.com/a/very/</span><span class="invisible">long/path</span></a></p>"#,
-        );
-        assert!(
-            html.contains(r#"<a href="https://example.com/a/very/long/path""#),
-            "{html}"
-        );
-        assert!(
-            html.contains(">https://example.com/a/very/long/path</a>"),
-            "{html}"
-        );
-    }
+    use super::{sanitize_remote_http_url, sanitize_remote_plain_text};
+    use crate::content_links::sanitize_remote_status_html;
 
     #[test]
     fn sanitize_remote_status_html_strips_script_and_event_handlers() {

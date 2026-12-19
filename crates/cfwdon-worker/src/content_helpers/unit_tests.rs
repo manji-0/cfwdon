@@ -52,3 +52,11 @@ fn extract_account_handles_from_text_keeps_remote_mentions() {
     assert_eq!(mentions[1].username, "bob");
     assert_eq!(mentions[1].domain.as_deref(), Some("remote.example"));
 }
+
+#[test]
+fn extract_hashtags_skips_entities_and_numeric_names() {
+    assert_eq!(
+        extract_hashtags_from_html("<p>it&#39;s #123 and #r2</p>"),
+        vec!["r2".to_owned()]
+    );
+}

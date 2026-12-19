@@ -1,5 +1,5 @@
 use crate::accounts::AccountStats;
-use crate::content_helpers::sanitize_remote_status_html;
+use crate::content_links::sanitize_remote_status_html;
 use crate::custom_emojis::{custom_emojis_used_in_texts, resolve_account_emojis_from_document};
 use crate::db_utils::parse_sqlite_utc_timestamp_ms;
 use crate::federation::{

@@ -1,13 +1,12 @@
 use crate::content_helpers::{extract_hashtags_from_html, extract_hashtags_from_text, tag_url};
+use crate::content_links::{LinkTargets, MentionLink, linkify_status_html};
 use crate::custom_emojis::{FederatedEmojiMap, custom_emojis_used_in_texts, resolve_status_emojis};
 use crate::identity::actor_url;
 use crate::response::{MastodonMediaAttachmentResponse, MastodonStatusTagResponse};
 use crate::responses::{MastodonAccountResponse, MastodonStatusResponse};
 use crate::store::media::MediaAttachmentRow;
 use crate::store::remote::RemoteActorRow;
-use crate::time_html::{
-    linkify_urls_in_html, timestamp_to_mastodon_iso8601, timestamp_to_mastodon_iso8601_opt,
-};
+use crate::time_html::{timestamp_to_mastodon_iso8601, timestamp_to_mastodon_iso8601_opt};
 use cfwdon_core::AppConfig;
 use cfwdon_domain::{LocalAccount, LocalStatus, RemoteStatus};
 
@@ -102,7 +101,7 @@ impl MastodonStatusResponse {
             muted: None,
             bookmarked: None,
             pinned: None,
-            content: linkify_urls_in_html(&row.content_html),
+            content: linkify_status_html(&row.content_html, &LinkTargets::new(config, &[])),
             text: None,
             reblog: None,
             application: None,
@@ -177,7 +176,7 @@ impl MastodonStatusResponse {
             muted: None,
             bookmarked: None,
             pinned: None,
-            content: linkify_urls_in_html(&row.content_html),
+            content: linkify_status_html(&row.content_html, &LinkTargets::new(config, &[])),
             text: None,
             reblog: None,
             application: None,
@@ -199,11 +198,28 @@ impl MastodonStatusResponse {
         }
     }
 
-    pub(crate) fn apply_local_details(&mut self, details: LocalStatusResponseDetails) {
+    /// Set `mentions` and link the matching `@user` text in `content` to them.
+    pub(crate) fn set_mentions(&mut self, mentions: Vec<serde_json::Value>, config: &AppConfig) {
+        let links = mentions
+            .iter()
+            .filter_map(|mention| MentionLink::from_mastodon_mention(mention, config))
+            .collect::<Vec<_>>();
+        if !links.is_empty() {
+            self.content =
+                linkify_status_html(&self.content, &LinkTargets::mentions_only(config, &links));
+        }
+        self.mentions = mentions;
+    }
+
+    pub(crate) fn apply_local_details(
+        &mut self,
+        details: LocalStatusResponseDetails,
+        config: &AppConfig,
+    ) {
         self.application = details.application;
         self.card = details.card;
         self.poll = details.poll;
-        self.mentions = details.mentions;
+        self.set_mentions(details.mentions, config);
         self.favourites_count = details.favourites_count;
         self.reblogs_count = details.reblogs_count;
         self.replies_count = details.replies_count;
@@ -219,11 +235,15 @@ impl MastodonStatusResponse {
         self.quote = details.quote;
     }
 
-    pub(crate) fn apply_remote_details(&mut self, details: RemoteStatusResponseDetails) {
+    pub(crate) fn apply_remote_details(
+        &mut self,
+        details: RemoteStatusResponseDetails,
+        config: &AppConfig,
+    ) {
         self.media_attachments = details.media_attachments;
         self.card = details.card;
         self.poll = details.poll;
-        self.mentions = details.mentions;
+        self.set_mentions(details.mentions, config);
         self.favourites_count = details.favourites_count;
         self.reblogs_count = details.reblogs_count;
         self.replies_count = details.replies_count;

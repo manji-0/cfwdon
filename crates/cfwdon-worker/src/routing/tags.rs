@@ -6,10 +6,19 @@ use crate::featured_tags::{
 use crate::tag_actions::{
     feature_tag_v1_response, follow_tag_response, unfeature_tag_v1_response, unfollow_tag_response,
 };
-use worker::Router;
+use worker::{Response, Router};
 
 pub(crate) fn add_tag_routes(router: Router<'static, ()>) -> Router<'static, ()> {
     router
+        .get("/tags/:name", |_req, ctx| {
+            // Hashtag anchors in status content point here; send browsers to the web UI tag page.
+            let name = ctx.param("name").map(String::as_str).unwrap_or_default();
+            let mut response = Response::empty()?.with_status(302);
+            response
+                .headers_mut()
+                .set("Location", &format!("/app/tags/{name}"))?;
+            Ok(response)
+        })
         .get_async("/api/v1/tags/:name", |_req, ctx| async move {
             tag_response(ctx).await
         })

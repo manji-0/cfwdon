@@ -3,6 +3,7 @@ use crate::auth::{find_account_by_id, find_account_by_username};
 use crate::content_helpers::{
     extract_account_handles_from_text, extract_hashtags_from_text, tag_url,
 };
+use crate::content_links::{LinkTargets, MentionLink, linkify_status_html};
 use crate::identity::actor_url;
 use crate::local_polls::apply_activitypub_poll_fields;
 use crate::media::find_media_attachments_by_status_id;
@@ -16,9 +17,7 @@ use crate::store::local_polls::{
 };
 use crate::store::media::{MediaAttachmentRow, classify_media_kind, media_kind_label};
 use crate::store::remote::find_remote_actor_by_username_domain;
-use crate::time_html::{
-    activitypub_datetime_string, is_iso_timestamp_in_past, linkify_urls_in_html,
-};
+use crate::time_html::{activitypub_datetime_string, is_iso_timestamp_in_past};
 use crate::tracked_d1::D1Database;
 use cfwdon_domain::{LocalAccount, LocalStatus, QuoteState, Visibility};
 use std::collections::HashSet;
@@ -325,13 +324,21 @@ pub(crate) async fn build_activitypub_note(
         find_media_attachments_by_status_id(db, &status.id).await?
     };
     let has_quote = status_has_active_quote(status);
+    let mention_links = tags
+        .iter()
+        .filter_map(|tag| MentionLink::from_activitypub_tag(tag, config))
+        .collect::<Vec<_>>();
+    let content = linkify_status_html(
+        &status.content_html,
+        &LinkTargets::new(config, &mention_links),
+    );
 
     let mut note = serde_json::json!({
         "type": "Note",
         "id": note_id.clone(),
         "url": note_id.clone(),
         "attributedTo": actor,
-        "content": linkify_urls_in_html(&status.content_html),
+        "content": content,
         "published": activitypub_datetime_string(&status.created_at),
         "to": audiences.0,
         "cc": audiences.1,

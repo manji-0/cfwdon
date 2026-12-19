@@ -1,7 +1,6 @@
 use crate::activitypub::activity_object_id;
-use crate::content_helpers::{
-    sanitize_remote_http_url, sanitize_remote_plain_text, sanitize_remote_status_html,
-};
+use crate::content_helpers::{sanitize_remote_http_url, sanitize_remote_plain_text};
+use crate::content_links::sanitize_remote_status_html;
 use crate::time_html::{normalize_rfc3339_millis_utc, render_status_html};
 use cfwdon_domain::{ActivityPubReblogInput, ActivityPubStatusInput};
 use serde_json::Value;

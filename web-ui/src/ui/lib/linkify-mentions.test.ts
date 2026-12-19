@@ -90,3 +90,39 @@ describe("normalizeHttpsUrl", () => {
     );
   });
 });
+
+describe("server-rendered mention and hashtag anchors", () => {
+  it("routes a hashtag anchor to the in-app tag page", () => {
+    const html =
+      '<p><a href="https://social.example/tags/rust" class="mention hashtag" rel="tag">#<span>Rust</span></a></p>';
+    expect(linkifyMentionsInHtml(html)).toBe(
+      '<p><a href="/app/tags/Rust" class="mention hashtag" rel="tag">#<span>Rust</span></a></p>',
+    );
+  });
+
+  it("routes a remote mention anchor to in-app search by acct", () => {
+    const html =
+      '<p><span class="h-card" translate="no"><a href="https://remote.example/@bob" class="u-url mention">@<span>bob</span></a></span> hi</p>';
+    expect(linkifyMentionsInHtml(html)).toBe(
+      '<p><span class="h-card" translate="no"><a href="/app/search?q=%40bob%40remote.example" class="u-url mention">@<span>bob</span></a></span> hi</p>',
+    );
+  });
+
+  it("keeps a remote-sanitized in-app link in the same tab", () => {
+    const html =
+      '<p><a href="https://remote.example/tags/rust" class="mention hashtag" target="_blank" rel="nofollow noopener noreferrer">#<span>rust</span></a></p>';
+    expect(linkifyMentionsInHtml(html)).toBe(
+      '<p><a href="/app/tags/rust" class="mention hashtag" rel="nofollow noopener noreferrer">#<span>rust</span></a></p>',
+    );
+  });
+
+  it("leaves ordinary anchors and their text untouched", () => {
+    const html =
+      '<p><a href="https://example.com/doc" target="_blank">こちら @alice #tag</a> https://example.com/x</p>';
+    const result = linkifyMentionsInHtml(html);
+    expect(result.startsWith('<p><a href="https://example.com/doc" target="_blank">こちら @alice #tag</a> ')).toBe(
+      true,
+    );
+    expect(result).toContain('href="https://example.com/x"');
+  });
+});
