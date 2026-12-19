@@ -16,7 +16,9 @@ use crate::store::local_polls::{
 };
 use crate::store::media::{MediaAttachmentRow, classify_media_kind, media_kind_label};
 use crate::store::remote::find_remote_actor_by_username_domain;
-use crate::time_html::{activitypub_datetime_string, is_iso_timestamp_in_past};
+use crate::time_html::{
+    activitypub_datetime_string, is_iso_timestamp_in_past, linkify_urls_in_html,
+};
 use crate::tracked_d1::D1Database;
 use cfwdon_domain::{LocalAccount, LocalStatus, QuoteState, Visibility};
 use std::collections::HashSet;
@@ -329,7 +331,7 @@ pub(crate) async fn build_activitypub_note(
         "id": note_id.clone(),
         "url": note_id.clone(),
         "attributedTo": actor,
-        "content": status.content_html,
+        "content": linkify_urls_in_html(&status.content_html),
         "published": activitypub_datetime_string(&status.created_at),
         "to": audiences.0,
         "cc": audiences.1,

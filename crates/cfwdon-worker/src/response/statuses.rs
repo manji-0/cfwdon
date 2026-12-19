@@ -5,7 +5,9 @@ use crate::response::{MastodonMediaAttachmentResponse, MastodonStatusTagResponse
 use crate::responses::{MastodonAccountResponse, MastodonStatusResponse};
 use crate::store::media::MediaAttachmentRow;
 use crate::store::remote::RemoteActorRow;
-use crate::time_html::{timestamp_to_mastodon_iso8601, timestamp_to_mastodon_iso8601_opt};
+use crate::time_html::{
+    linkify_urls_in_html, timestamp_to_mastodon_iso8601, timestamp_to_mastodon_iso8601_opt,
+};
 use cfwdon_core::AppConfig;
 use cfwdon_domain::{LocalAccount, LocalStatus, RemoteStatus};
 
@@ -100,7 +102,7 @@ impl MastodonStatusResponse {
             muted: None,
             bookmarked: None,
             pinned: None,
-            content: row.content_html.clone(),
+            content: linkify_urls_in_html(&row.content_html),
             text: None,
             reblog: None,
             application: None,
@@ -175,7 +177,7 @@ impl MastodonStatusResponse {
             muted: None,
             bookmarked: None,
             pinned: None,
-            content: row.content_html.clone(),
+            content: linkify_urls_in_html(&row.content_html),
             text: None,
             reblog: None,
             application: None,

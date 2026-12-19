@@ -211,6 +211,21 @@ mod tests {
     };
 
     #[test]
+    fn sanitize_remote_status_html_relinks_mastodon_urls() {
+        let html = sanitize_remote_status_html(
+            r#"<p>see <a href="https://example.com/a/very/long/path" rel="nofollow noopener" target="_blank"><span class="invisible">https://</span><span class="ellipsis">example.com/a/very/</span><span class="invisible">long/path</span></a></p>"#,
+        );
+        assert!(
+            html.contains(r#"<a href="https://example.com/a/very/long/path""#),
+            "{html}"
+        );
+        assert!(
+            html.contains(">https://example.com/a/very/long/path</a>"),
+            "{html}"
+        );
+    }
+
+    #[test]
     fn sanitize_remote_status_html_strips_script_and_event_handlers() {
         let html = sanitize_remote_status_html(
             r#"<p onclick="alert(1)">hi <script>alert(2)</script><a href="javascript:alert(3)">x</a></p>"#,
