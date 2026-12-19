@@ -1,3 +1,4 @@
+import type { CustomEmoji } from "@/domain/emoji/custom-emoji";
 import type { ProfileField } from "@/domain/account/profile-field";
 
 export type AccountRef = Readonly<{
@@ -6,6 +7,7 @@ export type AccountRef = Readonly<{
   acct: string;
   displayName: string;
   avatar: string;
+  emojis: ReadonlyArray<CustomEmoji>;
 }>;
 
 export type AccountProfile = Readonly<{
@@ -23,4 +25,5 @@ export type AccountProfile = Readonly<{
   bot: boolean;
   discoverable: boolean;
   fields: ReadonlyArray<ProfileField>;
+  emojis: ReadonlyArray<CustomEmoji>;
 }>;

@@ -1978,3 +1978,13 @@ button {
 }
 
 
+
+.custom-emoji {
+  display: inline-block;
+  height: 1.4em;
+  width: auto;
+  max-width: 4em;
+  margin: 0 0.05em;
+  vertical-align: -0.35em;
+  object-fit: contain;
+}

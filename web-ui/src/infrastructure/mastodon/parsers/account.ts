@@ -4,6 +4,7 @@ import type { ProfileField } from "@/domain/account/profile-field";
 import type { AccountSummary } from "@/domain/session/account";
 import { type } from "arktype";
 import { mastodon } from "@/infrastructure/mastodon/parsers/definitions";
+import { toCustomEmojis } from "@/infrastructure/mastodon/parsers/emoji";
 
 const toProfileFields = (
   fields: ReadonlyArray<{ name: string; value: string; verified_at?: string | null }> | undefined,
@@ -21,6 +22,7 @@ export const parseAccountRef = mastodon.type("AccountRefApi").pipe(
     acct: value.acct,
     displayName: value.display_name,
     avatar: value.avatar,
+    emojis: toCustomEmojis(value.emojis),
   }),
 );
 
@@ -42,6 +44,7 @@ export const parseAccountProfile = mastodon.type("AccountProfileApi").pipe(
     bot: value.bot ?? false,
     discoverable: value.discoverable ?? true,
     fields: toProfileFields(value.fields),
+    emojis: toCustomEmojis(value.emojis),
   }),
 );
 

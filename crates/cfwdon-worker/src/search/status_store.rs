@@ -37,6 +37,7 @@ const REMOTE_STATUS_SEARCH_SELECT: &str = "SELECT
                 ra.domain,
                 ra.display_name,
                 ra.summary_html,
+                ra.emojis_json,
                 ra.profile_url,
                 ra.avatar_url,
                 ra.header_url,

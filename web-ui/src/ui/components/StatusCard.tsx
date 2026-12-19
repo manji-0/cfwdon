@@ -14,6 +14,7 @@ import { LinkPreviewCard } from "@/ui/components/LinkPreviewCard";
 import { MediaLightbox } from "@/ui/components/MediaLightbox";
 import { PollCard } from "@/ui/components/PollCard";
 import { StatusContent } from "@/ui/components/StatusContent";
+import { EmojiText } from "@/ui/lib/custom-emoji";
 import { useConfirm } from "@/ui/context/ConfirmContext";
 import type { StatusActionHandlers } from "@/ui/components/useStatusActions";
 import { formatRelativeTime } from "@/ui/lib/time";
@@ -39,7 +40,11 @@ const AccountHeader = ({
     <img className="status-avatar" src={account.avatar} alt="" loading="lazy" />
     <div className="status-card-meta">
       <AppLink className="status-display-name" to={AppRoute.account(account.id)}>
-        {account.displayName || account.username}
+        {account.displayName ? (
+          <EmojiText text={account.displayName} emojis={account.emojis} />
+        ) : (
+          account.username
+        )}
       </AppLink>
       <span className="status-acct">@{account.acct}</span>
       <span className="status-time">· {formatRelativeTime(createdAt)}</span>
@@ -169,7 +174,13 @@ export const StatusCard = ({
     >
       {boostedBy ? (
         <p className="status-boost">
-          <span aria-hidden="true">↻</span> {boostedBy.displayName || boostedBy.username} がブースト
+          <span aria-hidden="true">↻</span>{" "}
+          {boostedBy.displayName ? (
+            <EmojiText text={boostedBy.displayName} emojis={boostedBy.emojis} />
+          ) : (
+            boostedBy.username
+          )}{" "}
+          がブースト
         </p>
       ) : null}
       <AccountHeader
@@ -180,12 +191,18 @@ export const StatusCard = ({
       />
       {body.spoilerText ? (
         <button type="button" className="status-spoiler-toggle" onClick={() => setContentRevealed((v) => !v)}>
-          {showContent ? "警告を隠す" : `CW: ${body.spoilerText}`}
+          {showContent ? (
+            "警告を隠す"
+          ) : (
+            <>
+              CW: <EmojiText text={body.spoilerText} emojis={body.emojis} />
+            </>
+          )}
         </button>
       ) : null}
       {showContent ? (
         <>
-          <StatusContent html={translation?.content ?? body.content} />
+          <StatusContent html={translation?.content ?? body.content} emojis={body.emojis} />
           {translation ? (
             <p className="status-translation-meta app-muted">
               {translation.provider
@@ -247,9 +264,11 @@ export const StatusCard = ({
             <AppLink className="status-quote" to={AppRoute.status(quote.id)}>
               <span className="status-quote-acct">@{quote.account.acct}</span>
               {quote.spoilerText ? (
-                <span className="app-muted">CW: {quote.spoilerText}</span>
+                <span className="app-muted">
+                  CW: <EmojiText text={quote.spoilerText} emojis={quote.emojis} />
+                </span>
               ) : (
-                <StatusContent html={quote.content} />
+                <StatusContent html={quote.content} emojis={quote.emojis} />
               )}
             </AppLink>
           ) : null}

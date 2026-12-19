@@ -10,6 +10,7 @@ const account = {
   acct: "alice@example.com",
   displayName: "Alice",
   avatar: "https://example.com/a.png",
+  emojis: [],
 } as const satisfies AccountRef;
 
 const status = Status.original({
@@ -29,6 +30,7 @@ const status = Status.original({
   account,
   mediaAttachments: [],
   card: null,
+  emojis: [],
 });
 
 const meta = {

@@ -10,6 +10,7 @@ import {
 import { Visibility } from "@/domain/status/visibility";
 import { type } from "arktype";
 import { mastodon } from "@/infrastructure/mastodon/parsers/definitions";
+import { toCustomEmojis } from "@/infrastructure/mastodon/parsers/emoji";
 import { parsePoll } from "@/infrastructure/mastodon/parsers/poll";
 
 type StatusPayload = {
@@ -33,7 +34,9 @@ type StatusPayload = {
     acct: string;
     display_name: string;
     avatar: string;
+    emojis?: Array<{ shortcode: string; url: string; static_url?: string }>;
   };
+  emojis?: Array<{ shortcode: string; url: string; static_url?: string }>;
   media_attachments?: Array<{
     id: string;
     type: string;
@@ -77,6 +80,7 @@ const toAccountRef = (account: StatusPayload["account"]): AccountRef => ({
   acct: account.acct,
   displayName: account.display_name,
   avatar: account.avatar,
+  emojis: toCustomEmojis(account.emojis),
 });
 
 const toPreviewCard = (card: NonNullable<StatusPayload["card"]>): PreviewCard => ({
@@ -145,6 +149,7 @@ const toOriginal = (payload: StatusPayload): OriginalStatus => {
     poll: source.poll ? toPoll(source.poll) : null,
     pinned: source.pinned ?? false,
     editedAt: source.edited_at ?? null,
+    emojis: toCustomEmojis(source.emojis),
     quote: source.quote
       ? {
           state: source.quote.state,
@@ -154,6 +159,7 @@ const toOriginal = (payload: StatusPayload): OriginalStatus => {
                 content: source.quote.quoted_status.content,
                 spoilerText: source.quote.quoted_status.spoiler_text ?? "",
                 account: toAccountRef(source.quote.quoted_status.account),
+                emojis: toCustomEmojis(source.quote.quoted_status.emojis),
               }
             : null,
         }

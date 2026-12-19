@@ -155,6 +155,7 @@ mod tests {
             profile_url: Some("https://remote.example/@alice".to_owned()),
             avatar_url: None,
             header_url: None,
+            emojis_json: String::new(),
             followers_count: 0,
             following_count: 0,
             statuses_count: 0,

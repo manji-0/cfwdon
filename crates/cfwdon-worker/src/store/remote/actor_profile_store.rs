@@ -31,6 +31,7 @@ fn remote_actor_profile_from_value(value: &serde_json::Value) -> RemoteActorProf
         profile_url: optional_json_string(value, "profile_url"),
         avatar_url: optional_json_string(value, "avatar_url"),
         header_url: optional_json_string(value, "header_url"),
+        emojis_json: optional_json_string(value, "emojis_json").unwrap_or_else(|| "{}".to_owned()),
     }
 }
 
@@ -67,7 +68,7 @@ pub(crate) async fn find_cached_remote_actor_profile_and_refresh(
     let actor_uri = D1Type::Text(actor_uri);
     let row = db
         .prepare(
-            "SELECT actor_uri, username, domain, locked, bot, discoverable, indexable, inbox_uri, shared_inbox_uri, public_key_id, public_key_pem, display_name, summary_html, profile_url, avatar_url, header_url, updated_at
+            "SELECT actor_uri, username, domain, locked, bot, discoverable, indexable, inbox_uri, shared_inbox_uri, public_key_id, public_key_pem, display_name, summary_html, profile_url, avatar_url, header_url, emojis_json, updated_at
              FROM remote_actors
              WHERE actor_uri = ?1
              LIMIT 1",
@@ -102,10 +103,11 @@ const UPSERT_REMOTE_ACTOR_SQL: &str = "INSERT INTO remote_actors (
     profile_url,
     avatar_url,
     header_url,
+    emojis_json,
     created_at,
     updated_at
 ) VALUES (
-    ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+    ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
     CURRENT_TIMESTAMP,
     CURRENT_TIMESTAMP
 )
@@ -125,6 +127,7 @@ ON CONFLICT(actor_uri) DO UPDATE SET
     profile_url = excluded.profile_url,
     avatar_url = excluded.avatar_url,
     header_url = excluded.header_url,
+    emojis_json = excluded.emojis_json,
     updated_at = CURRENT_TIMESTAMP";
 
 const CLEAR_CONFLICTING_REMOTE_ACTOR_HANDLES_SQL: &str = "DELETE FROM remote_actors
@@ -132,7 +135,7 @@ const CLEAR_CONFLICTING_REMOTE_ACTOR_HANDLES_SQL: &str = "DELETE FROM remote_act
            AND lower(domain) = ?2
            AND actor_uri != ?3";
 
-fn remote_actor_bindings(actor: &RemoteActorProfile) -> [D1Type<'_>; 16] {
+fn remote_actor_bindings(actor: &RemoteActorProfile) -> [D1Type<'_>; 17] {
     [
         D1Type::Text(actor.actor_uri.as_str()),
         D1Type::Text(actor.username.as_str()),
@@ -162,6 +165,7 @@ fn remote_actor_bindings(actor: &RemoteActorProfile) -> [D1Type<'_>; 16] {
             Some(value) => D1Type::Text(value),
             None => D1Type::Null,
         },
+        D1Type::Text(actor.emojis_json.as_str()),
     ]
 }
 

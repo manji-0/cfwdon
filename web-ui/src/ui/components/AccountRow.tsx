@@ -1,6 +1,7 @@
 import type { AccountProfile } from "@/domain/account/account";
 import { AppRoute } from "@/domain/navigation/route";
 import { AppLink } from "@/ui/lib/app-link";
+import { EmojiText, emojifyHtml } from "@/ui/lib/custom-emoji";
 
 type AccountRowProps = Readonly<{
   account: AccountProfile;
@@ -19,12 +20,18 @@ export const AccountRow = ({
     <AppLink className="account-row" to={AppRoute.account(account.id)}>
       <img className="status-avatar" src={account.avatar} alt="" loading="lazy" />
       <div className="account-row-meta">
-        <span className="status-display-name">{account.displayName || account.username}</span>
+        <span className="status-display-name">
+          {account.displayName ? (
+            <EmojiText text={account.displayName} emojis={account.emojis} />
+          ) : (
+            account.username
+          )}
+        </span>
         <span className="status-acct">@{account.acct}</span>
         {account.note ? (
           <span
             className="account-row-note app-muted"
-            dangerouslySetInnerHTML={{ __html: account.note }}
+            dangerouslySetInnerHTML={{ __html: emojifyHtml(account.note, account.emojis) }}
           />
         ) : null}
       </div>

@@ -16,6 +16,7 @@ const account: AccountRef = {
   acct: "alice",
   displayName: "Alice",
   avatar: "https://example.test/a.png",
+  emojis: [],
 };
 
 const status = (overrides: Readonly<{ spoilerText?: string; sensitive?: boolean }>) =>
@@ -44,6 +45,7 @@ const status = (overrides: Readonly<{ spoilerText?: string; sensitive?: boolean 
       },
     ],
     card: null,
+    emojis: [],
   });
 
 describe("StatusCard", () => {

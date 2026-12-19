@@ -18,3 +18,17 @@ export const parseCustomEmoji = type({
 );
 
 export const parseCustomEmojiList = type(parseCustomEmoji, "[]");
+
+type EmbeddedEmojiPayload = Readonly<{ shortcode: string; url: string; static_url?: string }>;
+
+/** Emojis embedded in a status or account; they are never listed in the picker. */
+export const toCustomEmojis = (
+  emojis: ReadonlyArray<EmbeddedEmojiPayload> | undefined,
+): ReadonlyArray<CustomEmoji> =>
+  (emojis ?? []).map((emoji) => ({
+    shortcode: emoji.shortcode,
+    url: emoji.url,
+    staticUrl: emoji.static_url ?? emoji.url,
+    visibleInPicker: false,
+    category: null,
+  }));

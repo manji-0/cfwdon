@@ -16,7 +16,9 @@ describe("StatusQuote", () => {
             acct: "alice",
             displayName: "Alice",
             avatar: "",
+            emojis: [],
           },
+          emojis: [],
         },
       }),
     ).toBe(true);

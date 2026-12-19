@@ -13,7 +13,10 @@ use std::rc::Rc;
 use url::Url;
 use worker::{Error, Result};
 
-use super::{fetch_remote_http_json, validate_remote_actor_profile_url};
+use super::{
+    FederatedEmojiMap, extract_federated_emojis_from_activitypub_object, fetch_remote_http_json,
+    validate_remote_actor_profile_url,
+};
 
 #[derive(Debug, Clone)]
 #[cfg_attr(test, derive(Default))]
@@ -34,6 +37,9 @@ pub(crate) struct RemoteActorProfile {
     pub(crate) profile_url: Option<String>,
     pub(crate) avatar_url: Option<String>,
     pub(crate) header_url: Option<String>,
+    /// Custom emojis used in `display_name` / `summary_html`, as a JSON
+    /// `{shortcode: CustomEmoji}` map (`{}` when none).
+    pub(crate) emojis_json: String,
 }
 
 #[derive(Debug)]
@@ -158,6 +164,7 @@ pub(crate) fn parse_remote_actor_profile_document(
         profile_url: media.profile_url,
         avatar_url: media.avatar_url,
         header_url: media.header_url,
+        emojis_json: remote_actor_emojis_json(actor),
     })
 }
 
@@ -275,6 +282,22 @@ fn remote_actor_optional_string(actor: &serde_json::Value, field: &str) -> Strin
         .and_then(serde_json::Value::as_str)
         .unwrap_or_default()
         .to_owned()
+}
+
+/// Keep only emojis the profile text uses, so the stored map stays small.
+fn remote_actor_emojis_json(actor: &serde_json::Value) -> String {
+    let texts = [
+        remote_actor_optional_string(actor, "name"),
+        remote_actor_optional_string(actor, "summary"),
+    ];
+    let emojis = extract_federated_emojis_from_activitypub_object(actor)
+        .into_iter()
+        .filter(|(shortcode, _)| {
+            let needle = format!(":{shortcode}:");
+            texts.iter().any(|text| text.contains(&needle))
+        })
+        .collect::<FederatedEmojiMap>();
+    serde_json::to_string(&emojis).unwrap_or_else(|_| "{}".to_owned())
 }
 
 fn sanitize_remote_actor_summary_html(summary: &str) -> String {
@@ -536,6 +559,7 @@ mod tests {
             profile_url: None,
             avatar_url: None,
             header_url: None,
+            emojis_json: String::new(),
         };
         assert!(ensure_remote_actor_username_matches_handle(&profile, "Alice").is_ok());
         assert!(ensure_remote_actor_username_matches_handle(&profile, "bob").is_err());
@@ -561,5 +585,33 @@ mod tests {
         assert!(!summary.contains("<script"));
         assert!(!summary.contains("onclick"));
         assert!(!summary.contains("onerror"));
+    }
+
+    #[test]
+    fn parse_remote_actor_profile_document_keeps_emojis_used_in_profile_text() {
+        let actor = serde_json::json!({
+            "id": "https://remote.example/users/alice",
+            "inbox": "https://remote.example/users/alice/inbox",
+            "publicKey": {
+                "id": "https://remote.example/users/alice#main-key",
+                "owner": "https://remote.example/users/alice",
+                "publicKeyPem": "pem"
+            },
+            "name": "Alice :rust:",
+            "summary": "<p>hi :blobcat:</p>",
+            "tag": [
+                {"type": "Emoji", "name": ":rust:", "icon": {"url": "https://remote.example/rust.png"}},
+                {"type": "Emoji", "name": ":blobcat:", "icon": {"url": "https://remote.example/blobcat.gif"}},
+                {"type": "Emoji", "name": ":unused:", "icon": {"url": "https://remote.example/unused.png"}}
+            ]
+        });
+        let profile =
+            parse_remote_actor_profile_document(&actor, "https://remote.example/users/alice")
+                .unwrap();
+        let emojis: FederatedEmojiMap = serde_json::from_str(&profile.emojis_json).unwrap();
+        let mut shortcodes = emojis.keys().cloned().collect::<Vec<_>>();
+        shortcodes.sort();
+        assert_eq!(shortcodes, ["blobcat", "rust"]);
+        assert_eq!(emojis["rust"].url, "https://remote.example/rust.png");
     }
 }

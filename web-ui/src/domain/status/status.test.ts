@@ -9,6 +9,7 @@ const account: AccountRef = {
   acct: "alice",
   displayName: "Alice",
   avatar: "https://example.test/a.png",
+  emojis: [],
 };
 
 const booster: AccountRef = { ...account, id: "2", username: "bob", acct: "bob", displayName: "Bob" };
@@ -31,6 +32,7 @@ const original = (id: string, favourited = false, createdAt = "2026-08-13T00:00:
     account,
     mediaAttachments: [],
     card: null,
+    emojis: [],
   });
 
 describe("Status.prependUnique", () => {

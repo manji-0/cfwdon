@@ -24,9 +24,11 @@ const status = (id: string, inReplyToId: string | null, visibility = Visibility.
       acct: "alice",
       displayName: "Alice",
       avatar: "https://example.test/a.png",
+      emojis: [],
     },
     mediaAttachments: [],
     card: null,
+    emojis: [],
   });
 
 describe("flattenConversationStatuses", () => {

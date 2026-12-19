@@ -5,9 +5,9 @@ use std::collections::HashMap;
 use worker::Result;
 use worker::d1::D1Type;
 
-pub(crate) const REMOTE_ACTOR_ROW_COLUMNS: &str = "actor_uri, username, domain, created_at, locked, bot, discoverable, indexable, display_name, summary_html, profile_url, avatar_url, header_url, followers_count, following_count, statuses_count, social_counts_updated_at";
+pub(crate) const REMOTE_ACTOR_ROW_COLUMNS: &str = "actor_uri, username, domain, created_at, locked, bot, discoverable, indexable, display_name, summary_html, profile_url, avatar_url, header_url, emojis_json, followers_count, following_count, statuses_count, social_counts_updated_at";
 
-pub(crate) const REMOTE_ACTOR_ROW_COLUMNS_ALIASED: &str = "ra.actor_uri, ra.username, ra.domain, ra.created_at, ra.locked, ra.bot, ra.discoverable, ra.indexable, ra.display_name, ra.summary_html, ra.profile_url, ra.avatar_url, ra.header_url, ra.followers_count, ra.following_count, ra.statuses_count, ra.social_counts_updated_at";
+pub(crate) const REMOTE_ACTOR_ROW_COLUMNS_ALIASED: &str = "ra.actor_uri, ra.username, ra.domain, ra.created_at, ra.locked, ra.bot, ra.discoverable, ra.indexable, ra.display_name, ra.summary_html, ra.profile_url, ra.avatar_url, ra.header_url, ra.emojis_json, ra.followers_count, ra.following_count, ra.statuses_count, ra.social_counts_updated_at";
 
 fn json_boolish(value: Option<&serde_json::Value>) -> bool {
     value
@@ -77,6 +77,9 @@ pub(crate) struct RemoteActorRow {
     pub(crate) statuses_count: u64,
     #[serde(default)]
     pub(crate) social_counts_updated_at: Option<String>,
+    /// `{shortcode: CustomEmoji}` for the profile text; empty when not selected.
+    #[serde(default)]
+    pub(crate) emojis_json: String,
 }
 
 impl RemoteActorRow {
@@ -135,6 +138,11 @@ impl RemoteActorRow {
                 .get("social_counts_updated_at")
                 .and_then(serde_json::Value::as_str)
                 .map(ToOwned::to_owned),
+            emojis_json: value
+                .get("emojis_json")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
         }
     }
 }

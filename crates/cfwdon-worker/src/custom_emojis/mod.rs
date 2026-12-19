@@ -10,7 +10,7 @@ pub(crate) use admin::{
 pub(crate) use federated::{
     FederatedEmojiMap, RemoteStatusFederatedEmojisPreload,
     extract_federated_emojis_from_activitypub_object, preload_remote_status_federated_emojis,
-    resolve_account_emojis_from_document, resolve_status_emojis,
+    resolve_account_emojis_from_document, resolve_status_emojis, resolve_status_emojis_from_map,
 };
 pub(crate) use store::{config_with_resolved_custom_emojis, resolve_custom_emojis};
 

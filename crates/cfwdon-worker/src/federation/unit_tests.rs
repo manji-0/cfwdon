@@ -69,6 +69,7 @@ fn remote_account_response_uses_fetched_profile_media() {
         profile_url: Some("https://remote.example/@carol".to_owned()),
         avatar_url: Some("https://cdn.remote.example/carol-avatar.png".to_owned()),
         header_url: Some("https://cdn.remote.example/carol-header.png".to_owned()),
+        emojis_json: String::new(),
     };
 
     let response = MastodonAccountResponse::from_remote_actor_profile(&actor);

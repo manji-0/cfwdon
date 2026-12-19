@@ -5,6 +5,7 @@ import { Notification } from "@/domain/notification/notification";
 import { Status } from "@/domain/status/status";
 import { LinkPreviewCard } from "@/ui/components/LinkPreviewCard";
 import { StatusContent } from "@/ui/components/StatusContent";
+import { EmojiText } from "@/ui/lib/custom-emoji";
 import { formatRelativeTime } from "@/ui/lib/time";
 
 type NotificationCardProps = Readonly<{
@@ -88,8 +89,12 @@ export const NotificationCard = ({
             navigate(AppRoute.status(body.id));
           }}
         >
-          {body.spoilerText ? <p className="app-muted">CW: {body.spoilerText}</p> : null}
-          <StatusContent html={body.content} />
+          {body.spoilerText ? (
+            <p className="app-muted">
+              CW: <EmojiText text={body.spoilerText} emojis={body.emojis} />
+            </p>
+          ) : null}
+          <StatusContent html={body.content} emojis={body.emojis} />
           {card ? <LinkPreviewCard card={card} /> : null}
         </div>
       ) : null}

@@ -7,6 +7,7 @@ import type { StatusEdit } from "@/domain/status/edit";
 import { fetchStatusHistory } from "@/infrastructure/api/status";
 import { AppShell } from "@/ui/components/AppShell";
 import { StatusContent } from "@/ui/components/StatusContent";
+import { EmojiText } from "@/ui/lib/custom-emoji";
 import { formatRelativeTime } from "@/ui/lib/time";
 
 export const StatusHistoryPage = () => {
@@ -49,8 +50,12 @@ export const StatusHistoryPage = () => {
         {edits.map((edit) => (
           <article key={`${edit.createdAt}-${edit.content.slice(0, 24)}`} className="status-card">
             <p className="app-muted">{formatRelativeTime(edit.createdAt)}</p>
-            {edit.spoilerText ? <p className="app-muted">CW: {edit.spoilerText}</p> : null}
-            <StatusContent html={edit.content} />
+            {edit.spoilerText ? (
+              <p className="app-muted">
+                CW: <EmojiText text={edit.spoilerText} emojis={edit.emojis} />
+              </p>
+            ) : null}
+            <StatusContent html={edit.content} emojis={edit.emojis} />
           </article>
         ))}
       </div>

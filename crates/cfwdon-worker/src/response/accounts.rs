@@ -1,6 +1,9 @@
 use crate::accounts::AccountStats;
 use crate::content_links::sanitize_remote_status_html;
-use crate::custom_emojis::{custom_emojis_used_in_texts, resolve_account_emojis_from_document};
+use crate::custom_emojis::{
+    FederatedEmojiMap, custom_emojis_used_in_texts, resolve_account_emojis_from_document,
+    resolve_status_emojis_from_map,
+};
 use crate::db_utils::parse_sqlite_utc_timestamp_ms;
 use crate::federation::{
     FetchedRemoteActorProfile, RemoteActorProfile, fetch_remote_activitypub_document,
@@ -420,6 +423,18 @@ pub(crate) fn render_profile_field_value_html(value: &str) -> String {
     escape_html(trimmed)
 }
 
+/// Emojis from the stored profile map that the display name or note uses.
+fn remote_actor_emojis(
+    emojis_json: &str,
+    display_name: &str,
+    summary_html: &str,
+) -> Vec<serde_json::Value> {
+    let Ok(federated) = serde_json::from_str::<FederatedEmojiMap>(emojis_json) else {
+        return Vec::new();
+    };
+    resolve_status_emojis_from_map(&federated, &[display_name, summary_html])
+}
+
 fn account_emojis(account: &LocalAccount, config: &AppConfig) -> Vec<serde_json::Value> {
     let mut texts = vec![account.display_name(), account.bio_text()];
     for field in account.fields() {
@@ -606,7 +621,11 @@ impl MastodonAccountResponse {
             header: header_url.clone(),
             header_static: header_url,
             header_description: String::new(),
-            emojis: Vec::new(),
+            emojis: remote_actor_emojis(
+                &actor.emojis_json,
+                &actor.display_name,
+                &actor.summary_html,
+            ),
             fields: Vec::new(),
             roles: None,
             feature_approval: remote_feature_approval(),
@@ -652,7 +671,11 @@ impl MastodonAccountResponse {
             header: header_url.clone(),
             header_static: header_url,
             header_description: String::new(),
-            emojis: Vec::new(),
+            emojis: remote_actor_emojis(
+                &actor.emojis_json,
+                &actor.display_name,
+                &actor.summary_html,
+            ),
             fields: Vec::new(),
             roles: None,
             feature_approval: remote_feature_approval(),
@@ -739,6 +762,7 @@ mod tests {
             profile_url: None,
             avatar_url: None,
             header_url: None,
+            emojis_json: String::new(),
             followers_count: 11,
             following_count: 22,
             statuses_count: 33,
@@ -748,6 +772,44 @@ mod tests {
         assert_eq!(response.followers_count, 11);
         assert_eq!(response.following_count, 22);
         assert_eq!(response.statuses_count, 33);
+    }
+
+    #[test]
+    fn from_remote_actor_lists_stored_profile_emojis() {
+        let actor = RemoteActorRow {
+            actor_uri: "https://remote.example/users/alice".to_owned(),
+            username: "alice".to_owned(),
+            domain: "remote.example".to_owned(),
+            created_at: String::new(),
+            locked: false,
+            bot: false,
+            discoverable: true,
+            indexable: true,
+            display_name: "Alice :rust:".to_owned(),
+            summary_html: String::new(),
+            profile_url: None,
+            avatar_url: None,
+            header_url: None,
+            emojis_json: r#"{"rust":{"shortcode":"rust","url":"https://remote.example/rust.png","static_url":"https://remote.example/rust.png","visible_in_picker":false,"category":null}}"#.to_owned(),
+            followers_count: 0,
+            following_count: 0,
+            statuses_count: 0,
+            social_counts_updated_at: None,
+        };
+        let emojis = MastodonAccountResponse::from_remote_actor(&actor).emojis;
+        assert_eq!(emojis.len(), 1);
+        assert_eq!(emojis[0]["shortcode"], "rust");
+        assert_eq!(emojis[0]["url"], "https://remote.example/rust.png");
+
+        let without_map = RemoteActorRow {
+            emojis_json: String::new(),
+            ..actor
+        };
+        assert!(
+            MastodonAccountResponse::from_remote_actor(&without_map)
+                .emojis
+                .is_empty()
+        );
     }
 
     #[test]
@@ -766,6 +828,7 @@ mod tests {
             profile_url: None,
             avatar_url: None,
             header_url: None,
+            emojis_json: String::new(),
             followers_count: 0,
             following_count: 0,
             statuses_count: 0,
@@ -807,6 +870,7 @@ mod tests {
             profile_url: None,
             avatar_url: None,
             header_url: None,
+            emojis_json: String::new(),
             followers_count: 5,
             following_count: 6,
             statuses_count: 7,

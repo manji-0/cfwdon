@@ -236,6 +236,7 @@ export const useStatusActions = (options: {
         content: status.content,
         spoilerText: status.spoilerText,
         account: status.account,
+        emojis: status.emojis,
       }),
     onEdit: (status) => openEdit(status.id),
     onHistory: (status) => navigate(AppRoute.statusHistory(status.id)),

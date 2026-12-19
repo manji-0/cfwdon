@@ -162,7 +162,9 @@ describe("parseStatus high-priority fields", () => {
           acct: "alice",
           displayName: "Alice",
           avatar: "https://example.test/a.png",
+          emojis: [],
         },
+        emojis: [],
       },
     });
   });
@@ -218,5 +220,41 @@ describe("parseStatus bookmarked", () => {
       return;
     }
     expect(Status.displayBody(result).bookmarked).toBe(true);
+  });
+});
+
+describe("parseStatus emojis", () => {
+  it("maps status and account custom emojis", () => {
+    const blobcat = { shortcode: "blobcat", url: "https://remote.example/b.gif", static_url: "https://remote.example/b.png" };
+    const result = parseStatus({
+      ...basePayload,
+      emojis: [blobcat],
+      account: { ...basePayload.account, display_name: "Alice :blobcat:", emojis: [blobcat] },
+    });
+    expect(isArkError(result)).toBe(false);
+    if (isArkError(result)) {
+      return;
+    }
+    const expected = [
+      {
+        shortcode: "blobcat",
+        url: "https://remote.example/b.gif",
+        staticUrl: "https://remote.example/b.png",
+        visibleInPicker: false,
+        category: null,
+      },
+    ];
+    const body = Status.displayBody(result);
+    expect(body.emojis).toEqual(expected);
+    expect(body.account.emojis).toEqual(expected);
+  });
+
+  it("defaults emojis to empty when absent", () => {
+    const result = parseStatus(basePayload);
+    if (isArkError(result)) {
+      throw new Error("parse failed");
+    }
+    expect(Status.displayBody(result).emojis).toEqual([]);
+    expect(Status.displayBody(result).account.emojis).toEqual([]);
   });
 });

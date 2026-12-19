@@ -482,6 +482,7 @@ mod tests {
             profile_url: None,
             avatar_url: None,
             header_url: None,
+            emojis_json: String::new(),
         }
     }
 

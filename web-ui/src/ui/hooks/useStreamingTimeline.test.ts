@@ -28,9 +28,11 @@ const status = (
       acct: "alice",
       displayName: "Alice",
       avatar: "https://example.test/a.png",
+      emojis: [],
     },
     mediaAttachments: [],
     card: null,
+    emojis: [],
   });
 
 describe("applyStreamingTimelineEvent", () => {

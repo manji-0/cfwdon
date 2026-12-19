@@ -26,6 +26,7 @@ const account = {
   acct: "alice",
   displayName: "Alice",
   avatar: "https://example.test/a.png",
+  emojis: [],
 } as const satisfies AccountRef;
 
 const status = (id: string, favourited = false) =>
@@ -46,6 +47,7 @@ const status = (id: string, favourited = false) =>
     account,
     mediaAttachments: [],
     card: null,
+    emojis: [],
   });
 
 const profile = (id: string): AccountProfile => ({
@@ -54,6 +56,7 @@ const profile = (id: string): AccountProfile => ({
   acct: `user${id}`,
   displayName: `User ${id}`,
   avatar: "https://example.test/a.png",
+  emojis: [],
   header: "",
   note: "",
   followersCount: 0,

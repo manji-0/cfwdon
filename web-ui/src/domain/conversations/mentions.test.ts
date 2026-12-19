@@ -8,6 +8,7 @@ const alice = {
   acct: "alice",
   displayName: "Alice",
   avatar: "https://example.test/a.png",
+  emojis: [],
 };
 
 const bob = {

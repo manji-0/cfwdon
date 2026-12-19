@@ -34,6 +34,7 @@ import { useStatusActions } from "@/ui/components/useStatusActions";
 import { usePagePrefetch } from "@/ui/hooks/usePagePrefetch";
 import { useWindowScrollY } from "@/ui/hooks/useWindowScrollY";
 import { TIMELINE_PAGE_LIMIT, pageHasMore } from "@/ui/lib/pagination";
+import { EmojiText, emojifyHtml } from "@/ui/lib/custom-emoji";
 
 const PROFILE_TABS = [
   { id: "posts", label: "投稿" },
@@ -407,7 +408,13 @@ export const ProfilePage = () => {
           <div className="profile-header-body">
             <img className="profile-avatar" src={profile.avatar} alt="" />
             <div className="profile-heading">
-              <h1 className="profile-name">{profile.displayName || profile.username}</h1>
+              <h1 className="profile-name">
+                {profile.displayName ? (
+                  <EmojiText text={profile.displayName} emojis={profile.emojis} />
+                ) : (
+                  profile.username
+                )}
+              </h1>
               <p className="profile-acct">
                 @{profile.acct}
                 {profile.locked ? <span className="profile-badge">鍵</span> : null}
@@ -470,7 +477,7 @@ export const ProfilePage = () => {
               )}
             </div>
             {profile.note ? (
-              <div className="profile-note" dangerouslySetInnerHTML={{ __html: profile.note }} />
+              <div className="profile-note" dangerouslySetInnerHTML={{ __html: emojifyHtml(profile.note, profile.emojis) }} />
             ) : null}
             {profile.fields.length > 0 ? (
               <dl className="profile-fields">

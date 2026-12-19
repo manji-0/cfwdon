@@ -1,4 +1,5 @@
 import type { AccountRef } from "@/domain/account/account";
+import type { CustomEmoji } from "@/domain/emoji/custom-emoji";
 import type { MediaAttachment } from "@/domain/media/attachment";
 import { assertNever } from "@/domain/never";
 import type { Poll } from "@/domain/status/poll";
@@ -28,6 +29,7 @@ type StatusBody = Readonly<{
   pinned: boolean;
   editedAt: string | null;
   quote: StatusQuote | null;
+  emojis: ReadonlyArray<CustomEmoji>;
 }>;
 
 export type OriginalStatus = StatusBody &

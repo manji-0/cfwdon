@@ -8,12 +8,18 @@ export const mastodon = scope({
     value: "string",
     "verified_at?": "string | null",
   },
+  CustomEmojiApi: {
+    shortcode: "string>0",
+    url: "string",
+    "static_url?": "string",
+  },
   AccountRefApi: {
     id: "string>0",
     username: "string>0",
     acct: "string>0",
     display_name: "string",
     avatar: "string",
+    "emojis?": "CustomEmojiApi[]",
   },
   AccountProfileApi: {
     id: "string>0",
@@ -30,6 +36,7 @@ export const mastodon = scope({
     "bot?": "boolean",
     "discoverable?": "boolean",
     "fields?": "ProfileFieldApi[]",
+    "emojis?": "CustomEmojiApi[]",
   },
   AccountCredentialsApi: {
     id: "string>0",
@@ -125,6 +132,7 @@ export const mastodon = scope({
     "edited_at?": "string | null",
     "quote?": "StatusQuoteApi | null",
     "reblog?": "StatusPayloadApi | null",
+    "emojis?": "CustomEmojiApi[]",
   },
   StatusQuoteApi: {
     state: "string",
