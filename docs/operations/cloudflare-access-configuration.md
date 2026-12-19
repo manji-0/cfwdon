@@ -104,7 +104,7 @@ Keep broad rules such as "Everyone" or "All valid emails" out of production unle
 
 ## Keep Auth0 Configured
 <!-- derived-from #current-integration-boundary -->
-<!-- derived-from ./auth0-configuration.md#configure-wranglertoml -->
+<!-- derived-from ./auth0-configuration.md#configure-cloudflareconfigts -->
 
 If users should sign in to `cfwdon` through Mastodon OAuth, keep the Auth0 configuration from [Auth0 Configuration Guide](./auth0-configuration.md):
 
@@ -156,7 +156,7 @@ curl \
   "https://<INSTANCE_DOMAIN>/api/v1/accounts/verify_credentials"
 ```
 
-Store service token secrets in the CI secret manager. Do not commit them to `wrangler.toml`, docs, scripts, or examples.
+Store service token secrets in the CI secret manager. Do not commit them to `cloudflare.config.ts`, docs, scripts, or examples.
 
 ## Validate the Flow
 <!-- derived-from #create-the-access-application -->

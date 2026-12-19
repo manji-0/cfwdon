@@ -1,14 +1,22 @@
 import { bindings, defineConfig, exports, triggers } from "cf/config";
 
-// Production Worker configuration, deployed with `just deploy` (`cf deploy`).
-// wrangler.toml still drives local Wrangler tooling (`just worker-dev`,
-// query-count, the D1 backup workflow); keep the two in step.
+// The Worker configuration: `just deploy` (`cf deploy`) deploys it, and
+// `just worker-dev`, query-count, the D1 scripts and the D1 backup workflow
+// read the same bindings. Forks start from cloudflare.config.example.ts.
 
-export default defineConfig({
+// `--mode query-count` (scripts/query_count/run.sh) swaps in the entrypoint
+// that tallies D1, KV, Queue and Durable Object use per request.
+export default defineConfig(({ mode }) => ({
 	worker: {
 		name: "cfwdon",
 		compatibilityDate: "2026-04-13",
-		entrypoint: "crates/cfwdon-worker/build/index.js",
+		entrypoint:
+			mode === "query-count"
+				? "crates/cfwdon-worker/build/query-count-entry.mjs"
+				: "crates/cfwdon-worker/build/index.js",
+		// Pin the Worker next to the D1 primary (this database is APAC / NRT,
+		// Tokyo). Smart Placement can chase ActivityPub origins instead of D1.
+		// Confirm the colo with a remote query's `meta.served_by_colo`.
 		placement: {
 			region: "aws:ap-northeast-1",
 		},
@@ -64,22 +72,31 @@ export default defineConfig({
 			TERMS_OF_SERVICE_HTML: bindings.text("<p>fedi.manji.app（cfwdon）を利用することで、本利用規約に同意したものとみなします。</p>\n<p><strong>利用</strong>は個人の良識あるコミュニケーションを前提とします。違法行為、嫌がらせ、スパム、他者の権利侵害、サーバや連合先への過度な負荷、マルウェア配布などは禁止します。</p>\n<p><strong>コンテンツ</strong>の責任は投稿者にあります。運用者は規約違反や安全性上の理由で、投稿・アカウント・連合関係を制限・削除できます。本サーバはベストエフォートで提供され、無停止や完全性を保証しません。</p>\n<p>規約は予告なく更新することがあります。重要な変更がある場合はインスタンス説明などで周知します。連絡先は <a href=\"mailto:admin@manji.app\">admin@manji.app</a> です。</p>\n"),
 			TERMS_OF_SERVICE_EFFECTIVE_DATE: bindings.text("2026-07-23"),
 			EMAIL_FROM: bindings.text("cfwdon <noreply@fedi.manji.app>"),
+			// Protected routes validate Auth0-issued RS256 JWTs. These identifiers
+			// are configuration, not secrets; keep secret Auth0 values, API keys
+			// and private keys out of git (`wrangler secret put`).
 			AUTH0_JWT_HEADER: bindings.text("Authorization"),
 			AUTH0_DOMAIN: bindings.text("auth.manji.app"),
 			AUTH0_CLIENT_ID: bindings.text("6rUFgYfL4yxUBAGBogpStU4ZUfBlv9p6"),
 			AUTH0_AUDIENCE: bindings.text("https://fedi.manji.app"),
 			AUTH0_EMAIL_CLAIM: bindings.text("https://fedi.manji.app/claims/email"),
 			AUTH0_ADMIN_ROLES: bindings.text("fedi-admin"),
+			// Binding names must stay in sync with crates/cfwdon-core/src/config.rs
+			// and the Worker runtime code.
 			DB: bindings.d1({
 				name: "cfwdon-probe-5",
 				id: "4242ff57-08e1-4604-a173-ee03228c9792",
 			}),
+			// Host-level DoH SSRF validation cache for remote ActivityPub fetches.
 			REMOTE_DNS_CACHE: bindings.kv({
 				id: "c59e0ba7e3014e988aa5ab9c1f445d96",
 			}),
+			// Account capability bits and other short-lived app cache entries.
 			APP_CACHE: bindings.kv({
 				id: "aec08abb6b174e8e8b29d93fc992d9e3",
 			}),
+			// Served from the public custom domain in MEDIA_PUBLIC_BASE_URL, outside
+			// protected API authentication; /media/:id stays a fallback.
 			MEDIA: bindings.r2({
 				name: "cfwdon-media",
 			}),
@@ -90,11 +107,17 @@ export default defineConfig({
 				worker: "cfwdon",
 				exportName: "StreamHub",
 			}),
+			// One instance per client address, account, app token or sending server
+			// (docs/reference/configuration.md#rate-limits).
 			RATE_LIMIT_COUNTER: bindings.durableObject({
 				worker: "cfwdon",
 				exportName: "RateLimitCounter",
 			}),
 			ASSETS: bindings.assets(),
+			// Optional Workers Analytics Engine dataset for operational data points
+			// (docs/operations/runbook.md#analytics-engine-metrics). Enable Analytics
+			// Engine for the account, then uncomment. Without it nothing is written.
+			// METRICS: bindings.analyticsEngineDataset({ name: "cfwdon_metrics" }),
 		},
 		exports: {
 			StreamHub: exports.durableObject({
@@ -105,4 +128,4 @@ export default defineConfig({
 			}),
 		},
 	},
-});
+}));

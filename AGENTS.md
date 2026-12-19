@@ -64,8 +64,10 @@ For a fresh clone, start with:
 - `docs/getting-started/development.md`
 - `docs/reference/configuration.md`
 - `docs/operations/cloudflare-deploy.md`
-- `wrangler.toml.example`
-- `cloudflare.config.ts` and `wrangler.config.ts` (production deploy config for `just deploy` / `cf deploy`)
+- `cloudflare.config.example.ts` (template for a new instance's `cloudflare.config.ts`)
+- `cloudflare.config.ts` (the single Worker config: bindings, vars, triggers, Durable Objects; read by `just deploy`, `just worker-dev`, and the D1 scripts) and `wrangler.config.ts` (build command and assets directory only)
+
+`cf` and `wrangler` are pinned in the root `package.json`; run `npm ci` once, and the dev shell puts them on `PATH`. `wrangler` does not read `cloudflare.config.ts`, so use `cf` (`cf dev`, `cf deploy`, `cf d1 ... <database-id>`) for anything that needs the Worker config.
 
 Do not commit private Cloudflare values, Access audience values, API keys, or push private keys into templates or docs.
 

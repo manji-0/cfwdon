@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-import { spawnSync } from "node:child_process";
+import { instanceDatabase } from "./lib/cloudflare_config.mjs";
+import { d1Run } from "./lib/d1.mjs";
 import { createCipheriv, createHash, randomBytes } from "node:crypto";
 
 const args = new Set(process.argv.slice(2));
-const database = valueAfter("--database") ?? "DB";
-const remoteMode = args.has("--local") ? "--local" : "--remote";
+const databaseId = valueAfter("--database-id") ?? (await instanceDatabase()).id;
+const local = args.has("--local");
 const dryRun = args.has("--dry-run");
 const encryptionKey = process.env.ACCOUNT_PRIVATE_KEY_ENCRYPTION_KEY;
 
@@ -36,21 +37,13 @@ function encryptSecret(plaintext) {
   return `v1:${iv.toString("base64")}:${ciphertext.toString("base64")}`;
 }
 
-function wrangler(command) {
-  const result = spawnSync(
-    "wrangler",
-    ["d1", "execute", database, remoteMode, "--json", "--command", command],
-    { encoding: "utf8" },
-  );
-  if (result.status !== 0) {
-    throw new Error(result.stderr || result.stdout || `wrangler exited with ${result.status}`);
-  }
-  return JSON.parse(result.stdout);
+function d1(command) {
+  const { rows, meta } = d1Run(databaseId, command, { local });
+  return [{ results: rows, meta }];
 }
 
 function resultRows(output) {
-  const first = Array.isArray(output) ? output[0] : output;
-  return first?.results ?? first?.result?.[0]?.results ?? [];
+  return output[0]?.results ?? [];
 }
 
 function executeUpdates(statements) {
@@ -62,12 +55,12 @@ function executeUpdates(statements) {
     console.log(command);
     return;
   }
-  wrangler(command);
+  d1(command);
 }
 
 function backfillTokenTable(table) {
   const rows = resultRows(
-    wrangler(
+    d1(
       `SELECT access_token FROM ${table} WHERE access_token IS NOT NULL AND access_token NOT LIKE 'sha256:%'`,
     ),
   );
@@ -81,7 +74,7 @@ function backfillTokenTable(table) {
 
 function backfillAccountPrivateKeys() {
   const rows = resultRows(
-    wrangler(
+    d1(
       "SELECT id, private_key_jwk FROM accounts WHERE private_key_jwk IS NOT NULL AND private_key_jwk != ''",
     ),
   );

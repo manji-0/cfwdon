@@ -129,7 +129,7 @@ That fights this repository:
 
 - The HTTP server is Rust on Workers, not a JS server adapter.
 - Auth0 login/logout and UI asset fallback already live in `crates/cfwdon-worker`.
-- `wrangler.toml` `not_found_handling = "none"` is intentional; the Worker decides which `/app` paths are HTML.
+- `worker.assets.notFoundHandling: "none"` in `cloudflare.config.ts` is intentional; the Worker decides which `/app` paths are HTML.
 
 SPA-only Framework Mode is possible in the abstract, but it buys a second framework next to the Worker for little type-safety gain over TanStack Router.
 

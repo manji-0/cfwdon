@@ -23,11 +23,11 @@ Secrets live in Cloudflare, not in git: `ACCOUNT_PRIVATE_KEY_ENCRYPTION_KEY` (re
 ### D1 Time Travel
 <!-- derived-from #what-holds-state -->
 
-D1 keeps a point-in-time history of the database. It is the fast path for "undo the last hour" and needs no setup.
+D1 keeps a point-in-time history of the database. It is the fast path for "undo the last hour" and needs no setup. `cf d1` commands take the database id, the `DB` binding's `id` in `cloudflare.config.ts`.
 
 ```sh
-wrangler d1 time-travel info DB
-wrangler d1 time-travel restore DB --timestamp=<unix-seconds-or-iso>
+cf d1 time-travel get-bookmark <database-id>
+cf d1 time-travel restore <database-id> --timestamp=<iso-8601>
 ```
 
 Restore rewinds the whole database in place, so every write after the timestamp is lost, including statuses and follows that arrived since. `restore` prints the bookmark of the state it replaced; restoring to that bookmark undoes the restore. The retention window is a Cloudflare plan limit that this repository does not pin; read the current D1 documentation before relying on it. Time Travel lives in the same Cloudflare account as the database, so it does not cover losing the account.
@@ -52,7 +52,7 @@ The workflow runs on schedule and on manual dispatch only. It never runs on push
 | `D1_BACKUP_ARTIFACT_RETENTION_DAYS` | variable | one of | Also keep the encrypted file as a workflow artifact for this many days. Anyone who can read the repository's Actions can download it, and it is useless without the age identity. |
 | `D1_BACKUP_S3_PREFIX` | variable | no | Key prefix, default `d1/`. |
 | `D1_BACKUP_S3_REGION` | variable | no | Default `auto`, which R2 expects. |
-| `D1_BACKUP_DATABASE_NAME`, `D1_BACKUP_DATABASE_ID` | variables | no | Override the database. By default both come from the `DB` entry of `wrangler.toml` (`database_name = "cfwdon-probe-5"` at the time of writing). |
+| `D1_BACKUP_DATABASE_NAME`, `D1_BACKUP_DATABASE_ID` | variables | no | Override the database. By default both come from the `DB` binding in `cloudflare.config.ts` (`name: "cfwdon-probe-5"` at the time of writing). |
 | `D1_BACKUP_PRUNE`, `D1_BACKUP_KEEP_DAYS`, `D1_BACKUP_KEEP_MONTHS`, `D1_BACKUP_KEEP_LATEST` | variables | no | Retention: prune on by default, keep 35 days, the first backup of each of the last 12 months, and always the newest 7. |
 | `D1_BACKUP_WRANGLER_VERSION` | variable | no | wrangler version the workflow installs. |
 
@@ -62,10 +62,10 @@ The workflow runs on schedule and on manual dispatch only. It never runs on push
 
 **What a dump contains.** Account private keys (encrypted with the Worker secret), OAuth token hashes, e-mail addresses, private posts and direct messages. Treat a decrypted dump as production data: never commit it, and decrypt only on an encrypted disk.
 
-**Manual export.** Without the workflow:
+**Manual export.** Without the workflow, export by database name (the `DB` binding's `name` in `cloudflare.config.ts`). `cf` has no D1 export, and `wrangler` does not read `cloudflare.config.ts`, so it finds the database by name, not by the binding name `DB`:
 
 ```sh
-wrangler d1 export DB --remote --output cfwdon-export.sql
+wrangler d1 export <database-name> --remote --output cfwdon-export.sql
 ```
 
 ### Restore From A Scheduled Backup
@@ -77,11 +77,11 @@ The drill never touches Cloudflare. It decrypts into a scratch local D1 database
 scripts/d1_restore_check.sh d1-cfwdon-probe-5-20261109T034312Z.sql.gz.age ~/keys/d1-backup.key
 ```
 
-It needs `age` and `wrangler` on `PATH` (`nix develop` provides `wrangler`). Run it after setting the schedule up and then every few months. For a real restore:
+It needs `age` and `wrangler` on `PATH` (run `npm ci`, then `nix develop` puts the pinned `wrangler` on `PATH`). It writes its own temporary Wrangler config, so it does not depend on `cloudflare.config.ts`. Run it after setting the schedule up and then every few months. For a real restore:
 
-1. Put the instance in maintenance mode: `wrangler deploy --var CFWDON_MAINTENANCE:1`. HTTP answers 503 with `Retry-After`, and cron and queue invocations stop doing D1 work.
+1. Put the instance in maintenance mode: add `CFWDON_MAINTENANCE: bindings.text("1")` to `worker.env` in `cloudflare.config.ts` and run `just deploy`. HTTP answers 503 with `Retry-After`, and cron and queue invocations stop doing D1 work.
 2. Create a new D1 database and load the decrypted dump with the split import described in [Moving The Database](cloudflare-deploy.md#moving-the-database) (`scripts/split_d1_export.py`; a whole-dump import fails with `D1_RESET_DO`).
-3. Point `database_name`, `database_id` and `[placement] region` in `wrangler.toml` at the new database, then `wrangler d1 migrations apply DB --remote` for migrations newer than the backup, and deploy without the variable.
+3. Point the `DB` binding's `name` and `id` and `worker.placement.region` in `cloudflare.config.ts` at the new database, remove `CFWDON_MAINTENANCE`, and run `just deploy`. It applies migrations newer than the backup to the new database before it uploads the Worker.
 4. Federation catches up on its own: remote servers retry deliveries to you, and queued local deliveries resume. Statuses and follows made after the backup are gone; people may need to repost.
 
 ### R2 Media
@@ -93,7 +93,7 @@ R2 has no scheduled backup in this repository. Objects are written once and neve
 ### Logs
 <!-- derived-from ../../crates/cfwdon-worker/src/observability.rs -->
 
-Workers Observability is on in `wrangler.toml` (`[observability]`, logs and traces at head sampling rate 1). The Worker writes one JSON object per line with `"source": "cfwdon"`. Filter on `event`, `outcome`, `component` and `level`.
+Workers Observability is on in `cloudflare.config.ts` (`worker.observability`, logs and traces at head sampling rate 1). The Worker writes one JSON object per line with `"source": "cfwdon"`. Filter on `event`, `outcome`, `component` and `level`.
 
 | Event | Where | Meaning |
 | --- | --- | --- |
@@ -118,15 +118,13 @@ Errors the cron swallows (for example "expired poll processing failed") are plai
 
 The Worker can write a small set of data points to a Workers Analytics Engine dataset. It is optional. Without the binding the writes are no-ops and nothing is logged.
 
-To enable it, add the binding and deploy. Analytics Engine must be enabled for the account first.
+To enable it, uncomment the `METRICS` binding under `worker.env` in `cloudflare.config.ts` and run `just deploy`. Analytics Engine must be enabled for the account first.
 
-```toml
-[[analytics_engine_datasets]]
-binding = "METRICS"
-dataset = "cfwdon_metrics"
+```ts
+METRICS: bindings.analyticsEngineDataset({ name: "cfwdon_metrics" }),
 ```
 
-The binding name `METRICS` is a constant in the worker crate. A commented copy of the block is in `wrangler.toml.example`.
+The binding name `METRICS` is a constant in the worker crate. `cloudflare.config.example.ts` carries the same commented line.
 
 | Index | Doubles | Blobs | Written |
 | --- | --- | --- | --- |
@@ -151,7 +149,7 @@ GROUP BY route, status_class ORDER BY requests DESC
 ### Outbound Delivery Health (D1)
 <!-- derived-from #delivery-retry-policy -->
 
-Delivery state is rows in D1, so SQL answers most questions. Run these with `wrangler d1 execute DB --remote --command "..."`. `outbox_deliveries` has one row per target inbox (plus generic rows that expand into them); `outbound_activities` holds directly addressed activities.
+Delivery state is rows in D1, so SQL answers most questions. Run these with `cf d1 query <database-id> --sql="..."`, using the `DB` binding's `id` from `cloudflare.config.ts`. `outbox_deliveries` has one row per target inbox (plus generic rows that expand into them); `outbound_activities` holds directly addressed activities.
 
 ```sql
 -- State of both queues.
@@ -171,19 +169,19 @@ The same lists are in the admin UI (`/admin`) and at `GET /api/cfwdon/admin/deli
 
 ### Queue Health
 
-`wrangler queues` and the dashboard show backlog for `cfwdon-outbox-process`. The consumer is configured with `max_batch_size = 10`, `max_batch_timeout = 0`, `max_retries = 3` and `max_concurrency = 1`. A healthy queue is almost always empty, because each message is only a kick. A growing backlog with `outbox_queue_processing_failed` events means the consumer throws before it can claim rows (D1 or config trouble). Many `outbox_queue_idle` events are normal. Cron re-kicks the queue every hour when delivery work is due, so a lost kick delays delivery by at most that long.
+`wrangler queues` and the dashboard show backlog for `cfwdon-outbox-process`. The consumer trigger in `cloudflare.config.ts` sets `maxBatchSize: 10`, `maxBatchTimeout: 0`, `maxRetries: 3` and `maxConcurrency: 1`. A healthy queue is almost always empty, because each message is only a kick. A growing backlog with `outbox_queue_processing_failed` events means the consumer throws before it can claim rows (D1 or config trouble). Many `outbox_queue_idle` events are normal. Cron re-kicks the queue every hour when delivery work is due, so a lost kick delays delivery by at most that long.
 
 ### Cron Health
 
-Two triggers: `17 * * * *` runs hourly maintenance (queue kick, remote collection approval revalidation, expired polls, due scheduled statuses, stale job and inbox reclaim, background jobs, mute, idempotency-key and timeline cursor tombstone purge, remote content purge, federation retention, the status mentions backfill, instance activity and public timeline caches, then the stored media backfill). `17 */6 * * *` refreshes trending tags and statuses. A step that fails logs a `console_error` and the rest still run. With the Analytics Engine binding, `cron.task` gives per-step durations; without it, use the invocation duration in the Workers dashboard. An unknown cron string logs `scheduled: unknown cron trigger` and does nothing, so check that `wrangler.toml` and the constants in `lib.rs` agree after changing a schedule.
+Two triggers: `17 * * * *` runs hourly maintenance (queue kick, remote collection approval revalidation, expired polls, due scheduled statuses, stale job and inbox reclaim, background jobs, mute, idempotency-key and timeline cursor tombstone purge, remote content purge, federation retention, the status mentions backfill, instance activity and public timeline caches, then the stored media backfill). `17 */6 * * *` refreshes trending tags and statuses. A step that fails logs a `console_error` and the rest still run. With the Analytics Engine binding, `cron.task` gives per-step durations; without it, use the invocation duration in the Workers dashboard. An unknown cron string logs `scheduled: unknown cron trigger` and does nothing, so check that `worker.triggers` in `cloudflare.config.ts` and the constants in `lib.rs` agree after changing a schedule.
 
 ### D1
 
 - A query over 500 ms logs `d1_slow_query`.
 - When the previous request's total SQL time passed 8 seconds, heavy public reads (public timeline, instance activity and trend endpoints) answer 503 with `Retry-After: 5` to shed load.
 - A transient `Network connection lost` is retried once.
-- Keep the Worker next to the D1 primary: `[placement] region` must match the colo in a remote query's `meta.served_by_colo` ([Worker And D1 Placement](../reference/configuration.md#worker-and-d1-placement)).
-- Size and row counts: `wrangler d1 info DB`.
+- Keep the Worker next to the D1 primary: `worker.placement.region` must match the colo in a remote query's `meta.served_by_colo` ([Worker And D1 Placement](../reference/configuration.md#worker-and-d1-placement)).
+- Size and table counts: `wrangler d1 info <database-name>` (by name; `wrangler` does not resolve the binding name `DB` without a config file).
 
 ### Durable Objects, R2
 
@@ -270,26 +268,26 @@ Admin routes need an approved account, so a pending account cannot approve itsel
 just approve-account --remote <username or e-mail>
 ```
 
-The recipe runs `scripts/approve_account.sh`, which finds the account with `wrangler d1 execute`, prints it, and deletes its `pending_account_approvals` row, as `POST /api/v1/admin/accounts/:id/approve` does. Running it again is harmless. It refuses a value that is not a plain username or e-mail address, because `wrangler d1 execute` takes no bind parameters. `--local` targets the `just worker-dev` database. Check that the owner controls the account's e-mail first: sign-up e-mails are not verified, and an account whose e-mail is in `ADMIN_EMAILS` becomes an admin once approved. The [launch checklist](launch-checklist.md#the-first-admin) walks through creating and approving the first admin.
+The recipe runs `scripts/approve_account.mjs`, which finds the account with `cf d1 raw` against the `DB` binding in `cloudflare.config.ts`, prints it, and deletes its `pending_account_approvals` row, as `POST /api/v1/admin/accounts/:id/approve` does. The username or e-mail goes in as a bound parameter. Running it again is harmless. `--local` targets the `just worker-dev` database. Check that the owner controls the account's e-mail first: sign-up e-mails are not verified, and an account whose e-mail is in `ADMIN_EMAILS` becomes an admin once approved. The [launch checklist](launch-checklist.md#the-first-admin) walks through creating and approving the first admin.
 
 ### Key Compromise And Secret Rotation
 
 - **Cloudflare API token or R2 keys:** revoke and reissue in the dashboard, then update the GitHub secrets for the backup workflow.
 - **Auth0:** rotate the application settings in Auth0; the Worker holds no Auth0 secret, only the public client id, domain and audience.
-- **`RESEND_API_KEY`, `WEB_PUSH_VAPID_PRIVATE_KEY`, `TRANSLATION_API_KEY`:** `wrangler secret put` the new value. Changing the VAPID key invalidates existing push subscriptions.
+- **`RESEND_API_KEY`, `WEB_PUSH_VAPID_PRIVATE_KEY`, `TRANSLATION_API_KEY`:** `wrangler secret put <NAME> --name cfwdon` the new value. Changing the VAPID key invalidates existing push subscriptions.
 - **`ACCOUNT_PRIVATE_KEY_ENCRYPTION_KEY`:** rotating it requires decrypting and re-encrypting `account_private_keys` ([Secret Handling](../reference/configuration.md#secret-handling)); there is no tool in this repository for that, so do not change the value without a plan.
 - **age identity:** see key custody above. Add a new recipient first; delete the old identity only after every backup you care about has been re-encrypted or has expired.
 
 ### Rolling Back A Bad Deploy
 
-`wrangler rollback` returns the Worker to an earlier version. It does not undo D1 migrations. `scripts/check_migrations.py` validates that migrations apply to SQLite but does not prove they are backward compatible, so read the migration before rolling back past one. If a migration damaged data, use [D1 Time Travel](#d1-time-travel).
+`wrangler rollback --name cfwdon` returns the Worker to an earlier version. It does not undo D1 migrations. `scripts/check_migrations.py` validates that migrations apply to SQLite but does not prove they are backward compatible, so read the migration before rolling back past one. If a migration damaged data, use [D1 Time Travel](#d1-time-travel).
 
 ## Dead-Lettered Work
 <!-- derived-from #queue-health -->
 
 There is no dead-letter queue on `cfwdon-outbox-process`, on purpose.
 
-The sibling project `tstodon` carries a dead-letter queue because its queue messages are the work itself, so a message dropped after its retries is work lost. In `cfwdon` a queue message is `{ "reason": "<why it was kicked>" }`. The state of each delivery lives in D1: the row, its `attempt_count`, `next_attempt_at` and `last_error`. A message that exhausts `max_retries = 3` and is dropped loses nothing; the rows are still `queued`, and the hourly cron kicks the queue again if any are due. The failure itself is already recorded as `outbox_queue_processing_failed` logs and `federation.event` data points, with the error text.
+The sibling project `tstodon` carries a dead-letter queue because its queue messages are the work itself, so a message dropped after its retries is work lost. In `cfwdon` a queue message is `{ "reason": "<why it was kicked>" }`. The state of each delivery lives in D1: the row, its `attempt_count`, `next_attempt_at` and `last_error`. A message that exhausts `maxRetries: 3` and is dropped loses nothing; the rows are still `queued`, and the hourly cron kicks the queue again if any are due. The failure itself is already recorded as `outbox_queue_processing_failed` logs and `federation.event` data points, with the error text.
 
 The things a DLQ would hold already exist, with more detail, in D1:
 
@@ -317,18 +315,17 @@ Failed deliveries older than the retention window are gone from D1, so investiga
 ### Deploying A New Version
 <!-- derived-from cloudflare-deploy.md#provisioning-steps -->
 
-1. `nix develop -c just ci`. This runs formatting, clippy for native and wasm, tests, `check_migrations.py`, `check_query_plans.py`, `check_module_layers.py`, `check_pending_account_guard.py` (and its `--self-test`), the Web UI checks and `wrangler deploy --dry-run`.
-2. Apply migrations first: `wrangler d1 migrations apply DB --remote`.
-3. Build the UIs and `wrangler deploy` (steps 13 and 14 of the [deploy checklist](cloudflare-deploy.md#provisioning-steps)).
-4. Check `GET /api/v1/instance`, watch for `outbox_queue_processing_failed` and 5xx `api_request` events for ten minutes, and expect `stream_hub_websocket` `deploy_reset` as clients reconnect.
+1. `nix develop -c just ci`. This runs formatting, clippy for native and wasm, tests, `check_migrations.py`, `check_query_plans.py`, `check_module_layers.py`, `check_pending_account_guard.py` (and its `--self-test`), the Web UI checks and `cf deploy --dry-run`.
+2. `just deploy` (steps 13 and 14 of the [deploy checklist](cloudflare-deploy.md#provisioning-steps)). It builds both UIs, applies pending D1 migrations before the upload, then runs `cf deploy`.
+3. Check `GET /api/v1/instance`, watch for `outbox_queue_processing_failed` and 5xx `api_request` events for ten minutes, and expect `stream_hub_websocket` `deploy_reset` as clients reconnect.
 
-To pause every D1 read and write while you work on the database, deploy with `--var CFWDON_MAINTENANCE:1` and remove it afterwards.
+To pause every D1 read and write while you work on the database, add `CFWDON_MAINTENANCE: bindings.text("1")` to `worker.env` in `cloudflare.config.ts` and run `just deploy`; remove it and deploy again afterwards.
 
 ### Upgrade Notes
 
 **Registration approval.** This release adds Mastodon's registration approval, and `REGISTRATIONS_MODE` now defaults to `approved`. Before it, every `POST /api/v1/accounts` sign-up was usable at once, and an Auth0 identity could create an account for an unknown e-mail through `POST /api/v1/statuses`.
 
-- If your instance should keep taking sign-ups without review, set `REGISTRATIONS_MODE = "open"` in `wrangler.toml` `[vars]` before you deploy. Otherwise every new sign-up waits for an admin.
+- If your instance should keep taking sign-ups without review, set `REGISTRATIONS_MODE: bindings.text("open")` in `worker.env` in `cloudflare.config.ts` before you deploy. Otherwise every new sign-up waits for an admin.
 - `/api/v1/instance`, `/api/v2/instance`, and NodeInfo now report the mode: `approval_required` is `true` under the default, and `registrations` and `openRegistrations` are `false` only for `none`. Directories and apps read these fields.
 - Auth0 and Access sign-ins no longer create accounts. A user without an account signs up through `POST /api/v1/accounts` with the same e-mail address and is then approved; see [The First Admin](launch-checklist.md#the-first-admin).
 - Existing accounts stay approved: migration `133_pending_account_approvals.sql` creates the table empty.

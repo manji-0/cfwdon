@@ -8,13 +8,13 @@ For a fresh clone and first deploy path, see [Clone And Run](clone-and-run.md).
 
 - Nix with flakes enabled (`experimental-features = nix-command flakes` in `nix.conf`)
 - Optional: `direnv`; the repository `.envrc` contains `use flake`, so the dev shell loads on `cd`
-- `wrangler` authentication when working with Cloudflare Workers, D1, or R2
+- `npm ci` at the repository root once after cloning: it installs the `cf` and `wrangler` CLIs pinned in the root `package.json`
+- Cloudflare authentication when working with Cloudflare Workers, D1, or R2: `cf auth login` (or `CLOUDFLARE_API_TOKEN`) for `cf`, and `wrangler login` for the `wrangler` commands that create resources and set secrets
 - Git for repository history
 
 The flake's `devShells.default` provides:
 
 - Rust stable toolchain from `rust-toolchain.toml` (via `oxalica/rust-overlay`), including `rustfmt`, `clippy`, and the `wasm32-unknown-unknown` target; `flake.lock` pins the exact release (update with `nix flake update`)
-- `wrangler`
 - `worker-build`
 - `wasm-bindgen-cli` (`wasm-bindgen-cli_0_2_129`; must match the `wasm-bindgen` version in `Cargo.lock`)
 - `binaryen`
@@ -22,6 +22,8 @@ The flake's `devShells.default` provides:
 - `just` (task runner; recipes live in `justfile`)
 - `jq`, `python3`, `pkg-config`, and `openssl`
 - Node.js 24 and `pnpm` (for `web-ui`, `admin-ui`, and the `scripts/*.mjs` helpers)
+
+Nix does not provide `cf` or `wrangler`. The shell hook puts the repository's `node_modules/.bin` on `PATH`, so inside the dev shell `cf` and `wrangler` are the versions `npm ci` installed.
 
 Enter the shell once with `nix develop`, or run a single recipe with `nix develop -c just <recipe>`. The commands below assume you are inside the dev shell.
 
@@ -113,20 +115,20 @@ python3 scripts/check_module_layers.py
 ## Wrangler rustc PATH
 <!-- constrained-by ./clone-and-run.md#deploy -->
 
-`wrangler` and `worker-build` spawn `rustc` from `PATH`. The Rust toolchain comes from the Nix dev shell, which includes the `wasm32-unknown-unknown` target.
+`cf` builds the Worker through the pinned `wrangler`, and `wrangler` and `worker-build` spawn `rustc` from `PATH`. The Rust toolchain comes from the Nix dev shell, which includes the `wasm32-unknown-unknown` target.
 
-`scripts/build_worker.mjs` (the `[build]` command in `wrangler.toml`) and `just worker-dev` check that the `rustc` on `PATH` has `wasm32-unknown-unknown` and pin `RUSTC` / `CARGO` to that toolchain (`scripts/lib/wasm_rustc_env.mjs`). Outside the dev shell they fail early and tell you to use `nix develop`.
+`scripts/build_worker.mjs` (the build command in `wrangler.config.ts`) and `just worker-dev` check that the `rustc` on `PATH` has `wasm32-unknown-unknown` and pin `RUSTC` / `CARGO` to that toolchain (`scripts/lib/wasm_rustc_env.mjs`). Outside the dev shell they fail early and tell you to use `nix develop`.
 
 Deploy from inside `nix develop` (or a direnv-loaded shell):
 
 ```sh
-wrangler deploy
+just deploy
 ```
 
 or as a one-shot:
 
 ```sh
-nix develop -c wrangler deploy
+nix develop -c just deploy
 ```
 
 ## Model Checking
@@ -183,12 +185,14 @@ cargo test -p cfwdon-models
 just worker-dev
 ```
 
-This rebuilds `web-ui/dist` (skip with `--skip-web-ui-build`; recipe arguments pass straight through, no `--` needed), applies pending local D1 migrations, and starts `wrangler dev`. The migration step is skipped when you pass `--instance` or `--remote`. `admin-ui` is not rebuilt; build it with `(cd admin-ui && npm install && npm run build)` when you need it. The Worker build (`scripts/build_worker.mjs`) copies `web-ui/dist` to `assets/app` and `admin-ui/dist` to `assets/admin`, or fallback HTML when a dist directory is missing.
+This rebuilds `web-ui/dist` (skip with `--skip-web-ui-build`; recipe arguments pass straight through, no `--` needed), applies pending local D1 migrations (`cf d1 migrations apply <database-id> --local`, with the id of the `DB` binding in `cloudflare.config.ts`), and starts `cf dev`. Local D1 state lives in `.cloudflare/state`. The migration step is skipped when you pass `--instance` or `--remote`. `admin-ui` is not rebuilt; build it with `(cd admin-ui && npm install && npm run build)` when you need it. The Worker build (`scripts/build_worker.mjs`) copies `web-ui/dist` to `assets/app` and `admin-ui/dist` to `assets/admin`, or fallback HTML when a dist directory is missing.
 
-Local `wrangler dev` uses `worker-build --dev` (no wasm-opt) via `WRANGLER_DEV=1` / `WORKER_BUILD_PROFILE=dev`. `wrangler deploy` and CI `wrangler deploy --dry-run` stay on `worker-build --release`. Force a release wasm under `wrangler dev` with `WORKER_BUILD_PROFILE=release`. Bare `wrangler dev` (not `just worker-dev`) needs the same env:
+`cf dev` reads `cloudflare.config.ts` and forwards everything after `--` to the Wrangler dev server. `wrangler dev` on its own does not read `cloudflare.config.ts`, so it has no bindings; use `cf dev`.
+
+Local `cf dev` uses `worker-build --dev` (no wasm-opt) via `WRANGLER_DEV=1` / `WORKER_BUILD_PROFILE=dev`. `just deploy` and CI `cf deploy --dry-run` stay on `worker-build --release`. Force a release wasm under `just worker-dev` with `WORKER_BUILD_PROFILE=release`. Bare `cf dev` (not `just worker-dev`) needs the same env. Wrangler dev flags such as `--remote` or `--var NAME:value` go after `--`:
 
 ```sh
-WRANGLER_DEV=1 wrangler dev
+WRANGLER_DEV=1 cf dev
 ```
 
 ### Connect to a specific instance

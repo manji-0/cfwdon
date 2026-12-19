@@ -44,7 +44,6 @@
               rustToolchain
               pkgs.nodejs_24
               pkgs.pnpm
-              pkgs.wrangler
               pkgs.worker-build
               # Must match the wasm-bindgen version in Cargo.lock.
               pkgs.wasm-bindgen-cli_0_2_130
@@ -59,9 +58,12 @@
 
             OPENSSL_NO_VENDOR = "1";
 
+            # cf and wrangler come from the root package.json (`npm ci`), pinned
+            # together: cf delegates Worker builds to that wrangler.
             shellHook = ''
               export WASM_BINDGEN_BIN="$(command -v wasm-bindgen)"
               export WASM_OPT_BIN="$(command -v wasm-opt)"
+              export PATH="$(git rev-parse --show-toplevel 2>/dev/null || pwd)/node_modules/.bin:$PATH"
             '';
           };
         }

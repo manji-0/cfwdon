@@ -9,7 +9,7 @@ Goal: cut the serial data round trips (D1, KV, Cache API, Durable Object, outbou
 <!-- constrained-by ../architecture/cfwdon-architecture.md#runtime-boundaries -->
 <!-- derived-from ./d1-sessions-api-spike.md -->
 
-The Worker is placed next to the D1 primary (`[placement] region`), so one D1 round trip is short and latency scales with the number of *serial* round trips. Read replicas (Sessions API) add little latency benefit under this placement; they are out of scope until the round-trip counts drop.
+The Worker is placed next to the D1 primary (`worker.placement.region`), so one D1 round trip is short and latency scales with the number of *serial* round trips. Read replicas (Sessions API) add little latency benefit under this placement; they are out of scope until the round-trip counts drop.
 
 ## Ordered Work Items
 

@@ -32,7 +32,7 @@ The generated compatibility inventory currently maps all tracked upstream routes
 - Generated Mastodon API route inventory and response-shape compatibility tests for important DTOs.
 - `StreamHub` Durable Object streaming for every channel (see [Durable Objects Follow-Up](#durable-objects-follow-up)).
 - D1 Sessions API on read-heavy routes (timelines, notifications, status detail, instance) with `x-d1-bookmark` continuity; see [D1 Sessions API Feasibility Spike](d1-sessions-api-spike.md).
-- Cron-driven sweeps: expired polls, due scheduled statuses, and the outbox (`crons` in `wrangler.toml.example`).
+- Cron-driven sweeps: expired polls, due scheduled statuses, and the outbox (`worker.triggers` in `cloudflare.config.ts`).
 - Embedded admin API and UI (`/admin`, `/api/cfwdon/admin/*`) with Auth0 role authorization: dashboard, report resolution, delivery inspection and retry, relays, domain blocks, and custom emoji.
 - Registered custom emoji registry (D1/R2) with federated `Emoji` tag read support.
 - Vite SPA web UI on TanStack Router (see [Web UI Follow-Up](#web-ui-follow-up)).
@@ -60,13 +60,13 @@ The generated compatibility inventory currently maps all tracked upstream routes
 - Track Misskey ActivityPub interop gaps and residual live tests in [Misskey ActivityPub Interop](misskey-activitypub-interop.md).
 - Improve remote `Question` update handling, option rename detection, and vote refresh semantics.
 - Add stronger replay and dedupe coverage for shared inbox traffic.
-- Outbound delivery already runs on Queues (`OUTBOX_PROCESS_QUEUE` producer and consumer in `wrangler.toml.example`). **Deferred:** an `INBOX_PROCESS_QUEUE` handoff until a D1 staging table exists (`33110ff`; see [Durable Objects Candidates](durable-objects-candidates.md)). Remaining `waitUntil` and internal cron routes (`/internal/*`) stay until measured under load.
+- Outbound delivery already runs on Queues (`OUTBOX_PROCESS_QUEUE` producer and consumer in `cloudflare.config.ts`). **Deferred:** an `INBOX_PROCESS_QUEUE` handoff until a D1 staging table exists (`33110ff`; see [Durable Objects Candidates](durable-objects-candidates.md)). Remaining `waitUntil` and internal cron routes (`/internal/*`) stay until measured under load.
 - Track tombstones and soft deletes for remote objects more explicitly.
 
 ## Storage And Data Follow-Up
 
 - Define a durable remote media attachment policy.
-- **Done:** migration validation (`scripts/check_migrations.py` in CI) and a repeatable local migration workflow (`run_worker_dev.mjs` applies pending migrations; remote uses `wrangler d1 migrations apply`).
+- **Done:** migration validation (`scripts/check_migrations.py` in CI) and a repeatable local migration workflow (`run_worker_dev.mjs` applies pending migrations; remote migrations run in `just deploy` through `cf d1 migrations apply`).
 - Add seed data for local Worker development.
 - **Done:** expose retry dead-letter state to operators: `GET /api/cfwdon/admin/deliveries` (state filter) and `POST /api/cfwdon/admin/deliveries/:id/retry` for failed rows.
 - Review indexes for timeline, notification, search, poll, and relationship queries as data grows.
@@ -88,7 +88,7 @@ The generated compatibility inventory currently maps all tracked upstream routes
 
 ## Ops / DX Follow-Up
 
-- `wrangler dev` seed script.
+- `just worker-dev` seed script.
 - ~~D1 migration runner script.~~ **Done:** `devbox run worker:dev` applies pending local migrations.
 - Structured logging with request, actor, delivery target, and retry metadata.
 - Compatibility fixtures and e2e API tests.

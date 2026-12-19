@@ -5,7 +5,7 @@ import {
   workerBuildFlag,
 } from "./worker_build_profile.mjs";
 
-test("wrangler deploy / CI default to --release", () => {
+test("just deploy / CI default to --release", () => {
   assert.equal(workerBuildFlag({}), "--release");
   assert.equal(workerBuildFlag({ WRANGLER_DEV: "", WORKER_BUILD_PROFILE: "" }), "--release");
   assert.equal(workerBuildFlag({ WRANGLER_DEV: "0" }), "--release");

@@ -32,7 +32,7 @@ use worker::{
     console_warn,
 };
 
-/// The Durable Object binding in `wrangler.toml`. A Worker deployed without
+/// The Durable Object binding in `cloudflare.config.ts`. A Worker deployed without
 /// it counts nothing.
 const RATE_LIMIT_COUNTER_BINDING: &str = "RATE_LIMIT_COUNTER";
 const COUNTER_HIT_URL: &str = "https://rate-limit-counter/hit";

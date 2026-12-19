@@ -42,13 +42,14 @@ For the full catalog and worked examples, see [Model Refinement Mapping](docs/re
 - Cloudflare account access for Workers, D1, R2, KV, and Queues operations
 - `cf` authentication (`npx cf auth login`) for deploys, and `wrangler` authentication for remote resource changes
 
-The development shell installs the Rust toolchain, `wasm32-unknown-unknown`, `wrangler`, `worker-build`, `wasm-bindgen-cli`, `binaryen`, Node.js, `pnpm`, and supporting tools declared in [flake.nix](flake.nix). Tasks are [just](https://just.systems/) recipes in the [justfile](justfile).
+The development shell installs the Rust toolchain, `wasm32-unknown-unknown`, `worker-build`, `wasm-bindgen-cli`, `binaryen`, Node.js, `pnpm`, and supporting tools declared in [flake.nix](flake.nix). The `cf` and `wrangler` CLIs are pinned in the root [package.json](package.json): run `npm ci` once after cloning, and the shell puts them on `PATH`. The Worker configuration is [cloudflare.config.ts](cloudflare.config.ts); a new instance starts from [cloudflare.config.example.ts](cloudflare.config.example.ts). Tasks are [just](https://just.systems/) recipes in the [justfile](justfile).
 
 ## Quick Start
 <!-- derived-from ./docs/getting-started/clone-and-run.md -->
 
 ```sh
 nix develop
+npm ci
 just ci
 ```
 

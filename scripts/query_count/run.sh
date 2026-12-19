@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Count the D1 statements and serial D1 rounds per Mastodon API request on a
-# seeded local database. Build the worker first (`WORKER_BUILD_PROFILE=dev
-# node scripts/build_worker.mjs`), then:
+# seeded local database (`cf dev --mode query-count` builds the worker with
+# the dev profile):
 #   bash scripts/query_count/run.sh            # the table
 #   bash scripts/query_count/run.sh "POST"     # plus the SQL of matching rows
 #   SHAPE=1 bash scripts/query_count/run.sh    # plus normalized response bodies
@@ -17,23 +17,27 @@ repo="$(cd "$(dirname "$0")/../.." && pwd)"
 here="$repo/scripts/query_count"
 state="$(mktemp -d)"
 port="${PORT:-8787}"
-config="$repo/wrangler.query-count.toml"
-sed -e 's#^main = .*#main = "crates/cfwdon-worker/build/query-count-entry.mjs"#' \
-  -e '/^\[build\]/,/^command/d' \
-  -e "s#fedi.manji.app\"\$#localhost:$port\"#" \
-  "$repo/wrangler.toml" > "$config"
+cf="$repo/node_modules/.bin/cf"
+db="$(cd "$repo" && node --input-type=module -e \
+  'console.log((await (await import("./scripts/lib/cloudflare_config.mjs")).instanceDatabase()).id)')"
 cp "$here/entry.mjs" "$repo/crates/cfwdon-worker/build/query-count-entry.mjs"
 cd "$repo"
-wrangler d1 migrations apply DB --local -c "$config" --persist-to "$state" > /dev/null
-wrangler d1 execute DB --local -c "$config" --persist-to "$state" --file "$here/seed.sql" > /dev/null
+"$cf" d1 migrations apply "$db" --local --persist-to "$state" > /dev/null
+"$cf" d1 raw "$db" --local --persist-to "$state" --sql="$(cat "$here/seed.sql")" > /dev/null
 if [ "${NOISE:-0}" -gt 0 ]; then
-  sed "s/@N@/$NOISE/g" "$here/noise.sql" > "$state/noise.sql"
-  wrangler d1 execute DB --local -c "$config" --persist-to "$state" --file "$state/noise.sql" > /dev/null
+  "$cf" d1 raw "$db" --local --persist-to "$state" --sql="$(sed "s/@N@/$NOISE/g" "$here/noise.sql")" > /dev/null
 fi
-setsid wrangler dev -c "$config" --persist-to "$state" --port "$port" > "$state/dev.log" 2>&1 &
+# `--mode query-count` swaps in entry.mjs (see cloudflare.config.ts).
+# setsid gives the dev server its own process group so the trap stops all of
+# it; macOS has no setsid, so there it falls back to the direct child.
+detach=(); command -v setsid > /dev/null && detach=(setsid)
+WORKER_BUILD_PROFILE="${WORKER_BUILD_PROFILE:-dev}" "${detach[@]}" "$cf" dev --mode query-count -- \
+  --persist-to "$state" --port "$port" \
+  --var "INSTANCE_DOMAIN:localhost:$port" --var "AUTH0_AUDIENCE:https://localhost:$port" \
+  > "$state/dev.log" 2>&1 &
 pgid=$!
-trap 'kill -- -"$pgid" 2>/dev/null || true; rm -f "$config"' EXIT
-for _ in $(seq 1 90); do
+trap 'kill -- -"$pgid" 2>/dev/null || pkill -P "$pgid" 2>/dev/null || true' EXIT
+for _ in $(seq 1 300); do
   curl -sf "localhost:$port/__qc" > /dev/null && break
   sleep 1
 done

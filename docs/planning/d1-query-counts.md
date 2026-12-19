@@ -19,7 +19,7 @@ Each row gives the D1 statements that ran before the response was returned, then
 | Server | Command | Where it counts |
 | --- | --- | --- |
 | tstodon | `pnpm build && QUERY_COUNT=1 pnpm vp test run --project worker query-count --silent=false` | `packages/worker/server/query-count.bench.test.ts` patches the D1 binding inside the test isolate |
-| cfwdon | build the worker, then `just query-count` | `scripts/query_count/` wraps the built entry and runs `wrangler dev` on a seeded local D1 |
+| cfwdon | build the worker, then `just query-count` | `scripts/query_count/` wraps the built entry and runs `cf dev --mode query-count` on a seeded local D1 |
 
 Setting `QUERY_COUNT_SQL=<label>` (tstodon) or passing the label as an argument (cfwdon) also lists each statement. On tstodon, a `+` marks a statement that starts a new round. The numbers come from local runs (Miniflare / `wrangler dev`), so they count round trips and do not time them. On the deployed Worker each serial round costs one D1 round trip.
 

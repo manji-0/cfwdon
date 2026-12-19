@@ -98,7 +98,7 @@ Read path (client connect)
 - After hibernation, restore per-socket subscription state with `serializeAttachment` / tags (`stream=user`, `tag=rust`, `list=123`). A socket keeps a set of `(stream, tag, list)` keys so one hub can serve several channels and honour later `subscribe` messages.
 - Clients that miss events while disconnected still catch up via REST timelines + `since_id`; optional short ring buffers in DO storage can reduce reconnect gaps but are not required for v1.
 
-**Implementation note.** `workers-rs` exposes `#[durable_object]`, `accept_web_socket`, and hibernation handlers. `StreamHub` lives in `crates/cfwdon-worker/src/stream_hub/` and is bound as `STREAM_HUB` (see `wrangler.toml.example`).
+**Implementation note.** `workers-rs` exposes `#[durable_object]`, `accept_web_socket`, and hibernation handlers. `StreamHub` lives in `crates/cfwdon-worker/src/stream_hub/` and is bound as `STREAM_HUB` (see `cloudflare.config.ts`).
 
 ### 2. Per-remote-host inbox admission — strong federation fit
 <!-- derived-from ../../crates/cfwdon-worker/src/inbox.rs -->
@@ -309,7 +309,7 @@ Cloudflare changelog items relevant to `StreamHub`; none require code changes to
 ## References
 
 - Streaming implementation: `crates/cfwdon-worker/src/stream_hub/` (Durable Object), `crates/cfwdon-worker/src/stream_hub_publish.rs` (publishers), `crates/cfwdon-worker/src/meta_placeholder_routes/streaming/` (SSE/WebSocket routes and D1 fallback), `crates/cfwdon-worker/src/streaming_types.rs`
-- Outbox queue bindings: `wrangler.toml.example` (`OUTBOX_PROCESS_QUEUE`)
+- Outbox queue bindings: `cloudflare.config.ts` (`OUTBOX_PROCESS_QUEUE`)
 - Architecture open question on Queues: [cfwdon Architecture](../architecture/cfwdon-architecture.md)
 - Cloudflare: [What are Durable Objects](https://developers.cloudflare.com/durable-objects/concepts/what-are-durable-objects/), [WebSockets + hibernation](https://developers.cloudflare.com/durable-objects/best-practices/websockets/), [Rules of Durable Objects](https://developers.cloudflare.com/durable-objects/best-practices/rules-of-durable-objects/)
 - Rust support: `workers-rs` `DurableObject` trait / hibernation WebSocket API

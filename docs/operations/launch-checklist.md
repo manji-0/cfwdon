@@ -5,9 +5,10 @@
 
 Go-live verification for a `cfwdon` instance on a real Cloudflare account, after the [Cloudflare Deploy Checklist](cloudflare-deploy.md) has been followed once. Each item says what to run and what you should see. Day-2 procedures (backups, alerts, incidents) are in the [Operations Runbook](runbook.md).
 
-Throughout, `wrangler` runs from the repository root inside `nix develop`, and:
+Throughout, `cf` and `wrangler` run from the repository root inside `nix develop` (after `npm ci`), and:
 
 ```sh
+DB_ID=<database-id>           # the DB binding's id in cloudflare.config.ts
 D=social.example.com          # INSTANCE_DOMAIN
 O=https://$D
 M=https://media.example.com   # MEDIA_PUBLIC_BASE_URL
@@ -18,19 +19,19 @@ M=https://media.example.com   # MEDIA_PUBLIC_BASE_URL
 ### Resources Provisioned And Bound
 <!-- constrained-by ../reference/configuration.md#cloudflare-bindings -->
 
-- [ ] `wrangler d1 migrations list DB --remote` reports no migrations to apply.
-- [ ] `wrangler d1 execute DB --remote --command "SELECT 1"` returns `meta.served_by_colo` in the region `[placement] region` names ([Worker And D1 Placement](../reference/configuration.md#worker-and-d1-placement)).
+- [ ] `cf d1 migrations list $DB_ID` reports no migrations to apply.
+- [ ] `cf d1 query $DB_ID --sql="SELECT 1"` returns `meta.served_by_colo` in the region `worker.placement.region` names ([Worker And D1 Placement](../reference/configuration.md#worker-and-d1-placement)).
 - [ ] `wrangler r2 bucket cors list cfwdon-media` shows your `https://$D` origin, and `curl -sI $M/<an uploaded object key>` answers 200 once any media exists.
 - [ ] `wrangler queues info cfwdon-outbox-process` lists the Worker as producer and consumer. There is no dead-letter queue by design; see [Dead-Lettered Work](runbook.md#dead-lettered-work).
-- [ ] The dashboard (Workers, `cfwdon`, Settings, Bindings) lists `DB`, `MEDIA`, `REMOTE_DNS_CACHE`, `APP_CACHE`, `OUTBOX_PROCESS_QUEUE`, `STREAM_HUB` and `ASSETS`, plus `METRICS` if you enabled [Analytics Engine metrics](runbook.md#analytics-engine-metrics).
-- [ ] No `replace-with-` placeholder is left in `wrangler.toml`.
+- [ ] The dashboard (Workers, `cfwdon`, Settings, Bindings) lists `DB`, `MEDIA`, `REMOTE_DNS_CACHE`, `APP_CACHE`, `OUTBOX_PROCESS_QUEUE`, `STREAM_HUB`, `RATE_LIMIT_COUNTER` and `ASSETS`, plus `METRICS` if you enabled [Analytics Engine metrics](runbook.md#analytics-engine-metrics).
+- [ ] No `replace-with-` placeholder is left in `cloudflare.config.ts`.
 - [ ] The dashboard (Workers, `cfwdon`, Settings, Triggers) shows both crons: `17 * * * *` and `17 */6 * * *`.
 
 ### Secrets And Vars
 
-- [ ] `wrangler secret list` includes `ACCOUNT_PRIVATE_KEY_ENCRYPTION_KEY`, and the optional secrets of features you enabled (`RESEND_API_KEY`, `WEB_PUSH_VAPID_PRIVATE_KEY`, `TRANSLATION_API_KEY`). A copy of the encryption key is stored outside Cloudflare.
+- [ ] `wrangler secret list --name cfwdon` includes `ACCOUNT_PRIVATE_KEY_ENCRYPTION_KEY`, and the optional secrets of features you enabled (`RESEND_API_KEY`, `WEB_PUSH_VAPID_PRIVATE_KEY`, `TRANSLATION_API_KEY`). A copy of the encryption key is stored outside Cloudflare.
 - [ ] `curl -s $O/api/v1/instance | jq "{uri, source_url}"` shows your values, not `example.com`.
-- [ ] Nothing secret is committed: `git grep -n "PRIVATE_KEY\|API_KEY" -- wrangler.toml` finds no values.
+- [ ] Nothing secret is committed: `git grep -n "PRIVATE_KEY\|API_KEY" -- cloudflare.config.ts` finds no values.
 
 ### Cloudflare Access Paths
 
@@ -71,14 +72,14 @@ Auth0 and Access sign-ins never create accounts, and `REGISTRATIONS_MODE` defaul
 
    The answer holds an access token. Until the account is approved, the API answers it with `403` and `{"error":"Your login is currently pending approval"}`.
 
-3. Approve the account. The recipe deletes its `pending_account_approvals` row through `wrangler d1 execute`, which is what the admin approve endpoint does:
+3. Approve the account. The recipe deletes its `pending_account_approvals` row through `cf d1 raw`, in the database of the `DB` binding in `cloudflare.config.ts`, which is what the admin approve endpoint does:
 
    ```sh
    just approve-account --remote alice              # or the e-mail address
    just approve-account --local alice               # the `just worker-dev` database
    ```
 
-   It prints the matched account and `approved`, or `already approved; nothing to do` on a second run. Add `--database <name>` when the D1 binding is not `DB`.
+   It prints the matched account and `approved`, or `already approved; nothing to do` on a second run.
 
 4. Grant admin access: give the Auth0 user a role in `AUTH0_ADMIN_ROLES`, or list the account's e-mail in `ADMIN_EMAILS`.
 

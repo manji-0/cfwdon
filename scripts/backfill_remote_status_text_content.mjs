@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { instanceDatabase } from "./lib/cloudflare_config.mjs";
+import { d1Run } from "./lib/d1.mjs";
 /**
  * Backfill remote_statuses.text_content for rows written before migration 108 /
  * commit 6456d69, matching domain strip_basic_html_tags(content_html).
@@ -6,11 +8,10 @@
  *   node scripts/backfill_remote_status_text_content.mjs --dry-run
  *   node scripts/backfill_remote_status_text_content.mjs --remote
  */
-import { spawnSync } from "node:child_process";
 
 const args = new Set(process.argv.slice(2));
-const database = valueAfter("--database") ?? "DB";
-const remoteMode = args.has("--local") ? "--local" : "--remote";
+const databaseId = valueAfter("--database-id") ?? (await instanceDatabase()).id;
+const local = args.has("--local");
 const dryRun = args.has("--dry-run");
 const batchSize = Number(valueAfter("--batch-size") ?? "40");
 
@@ -39,21 +40,13 @@ function stripBasicHtmlTags(html) {
   return output;
 }
 
-function wrangler(command) {
-  const result = spawnSync(
-    "wrangler",
-    ["d1", "execute", database, remoteMode, "--json", "--command", command],
-    { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 },
-  );
-  if (result.status !== 0) {
-    throw new Error(result.stderr || result.stdout || `wrangler exited with ${result.status}`);
-  }
-  return JSON.parse(result.stdout);
+function d1(command) {
+  const { rows, meta } = d1Run(databaseId, command, { local });
+  return [{ results: rows, meta }];
 }
 
 function resultRows(output) {
-  const first = Array.isArray(output) ? output[0] : output;
-  return first?.results ?? first?.result?.[0]?.results ?? [];
+  return output[0]?.results ?? [];
 }
 
 function executeUpdates(statements) {
@@ -65,11 +58,11 @@ function executeUpdates(statements) {
     console.log(command);
     return;
   }
-  wrangler(command);
+  d1(command);
 }
 
 const rows = resultRows(
-  wrangler(
+  d1(
     `SELECT id, content_html
      FROM remote_statuses
      WHERE TRIM(text_content) = ''

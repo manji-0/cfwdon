@@ -8,7 +8,7 @@ function truthyDev(value) {
 /**
  * Choose worker-build --dev vs --release.
  *
- * Default is --release so `wrangler deploy` and CI dry-run keep wasm-opt.
+ * Default is --release so `just deploy` (cf deploy) and CI dry-run keep wasm-opt.
  * `WORKER_BUILD_PROFILE` wins when set. Otherwise `WRANGLER_DEV` selects --dev.
  */
 export function workerBuildFlag(env = process.env) {

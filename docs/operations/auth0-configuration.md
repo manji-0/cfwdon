@@ -24,7 +24,7 @@ The Worker must be deployed on this origin, and the Auth0 callback URL must be:
 https://<INSTANCE_DOMAIN>/oauth/auth0/callback
 ```
 
-Keep these values aligned with `INSTANCE_DOMAIN` in `wrangler.toml`.
+Keep these values aligned with `INSTANCE_DOMAIN` in `cloudflare.config.ts`.
 
 Auth0's own references for these Dashboard fields are:
 
@@ -82,7 +82,7 @@ Without those Dashboard settings Auth0 will not return a `refresh_token`, and th
 ## Local development
 <!-- derived-from ../getting-started/development.md#auth0-on-localhost -->
 
-`wrangler dev` on `http://127.0.0.1:8787` (or `http://localhost:8787`) uses that origin in the Auth0 `redirect_uri`. Register these values on the Auth0 application in addition to the production URLs:
+`just worker-dev` (`cf dev`) on `http://127.0.0.1:8787` (or `http://localhost:8787`) uses that origin in the Auth0 `redirect_uri`. Register these values on the Auth0 application in addition to the production URLs:
 
 ```text
 http://127.0.0.1:8787/oauth/auth0/callback
@@ -157,19 +157,19 @@ exports.onExecutePostLogin = async (event, api) => {
 
 `ADMIN_EMAILS` still grants `/admin` access and continues to control admin notification delivery when set.
 
-## Configure `wrangler.toml`
+## Configure `cloudflare.config.ts`
 <!-- derived-from #create-the-auth0-api -->
 <!-- derived-from #create-the-auth0-application -->
 <!-- derived-from #configure-the-e-mail-claim -->
 
-Set the Auth0 vars under `[vars]`.
+Set the Auth0 vars under `worker.env`.
 
-```toml
-AUTH0_JWT_HEADER = "Authorization"
-AUTH0_DOMAIN = "<tenant>.<region>.auth0.com"
-AUTH0_CLIENT_ID = "<auth0-application-client-id>"
-AUTH0_AUDIENCE = "https://<INSTANCE_DOMAIN>/api"
-AUTH0_EMAIL_CLAIM = "https://<INSTANCE_DOMAIN>/claims/email"
+```ts
+AUTH0_JWT_HEADER: bindings.text("Authorization"),
+AUTH0_DOMAIN: bindings.text("<tenant>.<region>.auth0.com"),
+AUTH0_CLIENT_ID: bindings.text("<auth0-application-client-id>"),
+AUTH0_AUDIENCE: bindings.text("https://<INSTANCE_DOMAIN>/api"),
+AUTH0_EMAIL_CLAIM: bindings.text("https://<INSTANCE_DOMAIN>/claims/email"),
 ```
 
 `AUTH0_DOMAIN` may include or omit `https://`; the Worker normalizes it before checking `iss` and fetching `/.well-known/jwks.json`.
@@ -192,7 +192,7 @@ The first account has no admin to approve it. Create it with the sign-up API and
 If Auth0 succeeds but no local account matches, `cfwdon` returns a 403 response with an error message and an Auth0 logout URL. If the account exists but waits for approval, it returns `403` with `{"error":"Your login is currently pending approval"}`.
 
 ## Validate the Flow
-<!-- derived-from #configure-wranglertoml -->
+<!-- derived-from #configure-cloudflareconfigts -->
 <!-- derived-from #link-local-accounts -->
 
 After deploying the Worker:

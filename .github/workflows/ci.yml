@@ -112,7 +112,8 @@ jobs:
           generate_summary_for: job
 
       # Load the flake dev shell (Rust toolchain from rust-toolchain.toml,
-      # wrangler, worker-build, wasm-bindgen-cli, just, ...) into later steps.
+      # worker-build, wasm-bindgen-cli, just, ...) into later steps. cf and
+      # wrangler come from the root package.json (just ci-deploy-dry-run).
       - name: Enter Nix dev shell
         uses: nicknovitski/nix-develop@v1
 
@@ -120,7 +121,6 @@ jobs:
         run: |
           rustc -vV
           cargo --version
-          wrangler --version
           worker-build --version
 
       # Keep shared-key ci-server-v2. Do not restore the poison prefix

@@ -1,7 +1,7 @@
 //! Optional Workers Analytics Engine data points.
 //!
-//! The dataset binding is [`METRICS_BINDING`] (`[[analytics_engine_datasets]]`
-//! in `wrangler.toml`). A deployment without the binding gets a no-op: no
+//! The dataset binding is [`METRICS_BINDING`] (the commented-out `METRICS`
+//! entry in `cloudflare.config.ts`). A deployment without the binding gets a no-op: no
 //! point is built and no error is logged. Writes never fail into a request,
 //! queue or cron path.
 //!

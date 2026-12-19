@@ -1,6 +1,6 @@
 # nixbuild.net Setup
 
-[nixbuild.net](https://nixbuild.net/) offloads Nix builds in CI and locally. In this repository it targets **Nix builds of the flake dev-shell packages** (for example `wrangler` on a `cache.nixos.org` miss). It does **not** speed up `cargo test`, `cargo clippy`, or `wrangler deploy --dry-run` Rust builds — those stay on `rust-cache` and the runner.
+[nixbuild.net](https://nixbuild.net/) offloads Nix builds in CI and locally. In this repository it targets **Nix builds of the flake dev-shell packages** (for example `worker-build` on a `cache.nixos.org` miss). `cf` and `wrangler` come from npm (`npm ci`), not Nix. It does **not** speed up `cargo test`, `cargo clippy`, or `cf deploy --dry-run` Rust builds — those stay on `rust-cache` and the runner.
 
 For the CI workflow shape, see [Development Workflow](../getting-started/development.md).
 
@@ -123,13 +123,13 @@ No `flake.nix` changes are required. After the SSH and Nix settings above, `nix 
 - **Paid:** about €0.12 per CPU hour after the free quota ([pricing](https://nixbuild.net/#pricing)).
 - **Monitor usage:** `ssh eu.nixbuild.net shell`, then `usage`.
 
-Typical CI dev-shell setups only spend noticeable CPU time when packages such as `wrangler` are built from source (Nix store cache miss). Warm runs that only copy from `cache.nixos.org` or nixbuild substituters use little or no build time.
+Typical CI dev-shell setups only spend noticeable CPU time when packages such as `worker-build` are built from source (Nix store cache miss). Warm runs that only copy from `cache.nixos.org` or nixbuild substituters use little or no build time.
 
 ## Troubleshooting
 
 | Symptom | Likely cause | Fix |
 |---------|--------------|-----|
-| CI still shows `building '...wrangler...'` on the runner | `NIXBUILD_TOKEN` missing or invalid | Set the repository secret; re-run workflow |
+| CI still shows `building '...worker-build...'` on the runner | `NIXBUILD_TOKEN` missing or invalid | Set the repository secret; re-run workflow |
 | `Invalid` / rejected SSH public key | Key pasted without comment/label | Use the full `.pub` line, including the trailing label (for example `cfwdon-nixbuild`) |
 | Builds run locally on Linux despite config | `nix-daemon` uses root SSH config | Configure `/root/.ssh/config` and `known_hosts` |
 | Fork PR CI is slow | Secrets are not available on forks | Expected; upstream repo with secret configured is fast |

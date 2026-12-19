@@ -9,6 +9,7 @@ import {
   workerDevUsage,
 } from "./lib/dev_instance.mjs";
 import { printLocalAuth0Setup } from "./lib/dev_auth0.mjs";
+import { cfBin, instanceDatabase } from "./lib/cloudflare_config.mjs";
 import { wasmRustcEnv } from "./lib/wasm_rustc_env.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -45,8 +46,9 @@ function buildWebUi() {
   run("pnpm", ["run", "build"], { cwd: path.join(repoRoot, "web-ui") });
 }
 
-function applyLocalMigrations() {
-  run("wrangler", ["d1", "migrations", "apply", "DB", "--local"]);
+async function applyLocalMigrations() {
+  const { id } = await instanceDatabase();
+  run(cfBin, ["d1", "migrations", "apply", id, "--local"]);
 }
 
 const parsed = parseDevArgs(process.argv.slice(2));
@@ -59,27 +61,28 @@ if (!parsed.skipWebUiBuild) {
   buildWebUi();
 }
 
-const wranglerArgs = ["dev"];
+// `cf dev` forwards everything after `--` to the Wrangler dev server.
+const devArgs = ["dev", "--"];
 if (parsed.remote) {
-  wranglerArgs.push("--remote");
+  devArgs.push("--remote");
 }
 
 if (parsed.instance) {
   const origin = normalizeInstanceOrigin(parsed.instance);
   const domain = instanceDomainFromOrigin(origin);
-  wranglerArgs.push("--var", `INSTANCE_DOMAIN:${domain}`);
-  wranglerArgs.push("--var", `AUTH0_AUDIENCE:https://${domain}/api`);
-  wranglerArgs.push("--var", `AUTH0_EMAIL_CLAIM:https://${domain}/claims/email`);
+  devArgs.push("--var", `INSTANCE_DOMAIN:${domain}`);
+  devArgs.push("--var", `AUTH0_AUDIENCE:https://${domain}/api`);
+  devArgs.push("--var", `AUTH0_EMAIL_CLAIM:https://${domain}/claims/email`);
   process.stdout.write(`Using instance domain: ${domain}\n`);
   if (origin.startsWith("http://127.0.0.1") || origin.startsWith("http://localhost")) {
     process.stdout.write(`Upstream origin: ${origin}\n`);
   }
 } else if (!parsed.remote) {
-  applyLocalMigrations();
+  await applyLocalMigrations();
   printLocalAuth0Setup();
 }
 
-run("wrangler", wranglerArgs, {
+run(cfBin, devArgs, {
   env: {
     WRANGLER_DEV: process.env.WRANGLER_DEV || "1",
     WORKER_BUILD_PROFILE: process.env.WORKER_BUILD_PROFILE || "dev",

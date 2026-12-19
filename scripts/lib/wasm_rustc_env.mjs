@@ -32,7 +32,7 @@ function toolchainFailMessage(detail) {
   return [
     `cfwdon: ${detail}`,
     "Enter the Nix dev shell first: `nix develop` (or direnv with `use flake`).",
-    "Then run `wrangler deploy` from that shell, or `nix develop -c wrangler deploy`.",
+    "Then run `just deploy` from that shell, or `nix develop -c just deploy`.",
   ].join("\n");
 }
 

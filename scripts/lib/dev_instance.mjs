@@ -74,7 +74,7 @@ Options:
   --remote                    Use remote Cloudflare bindings (D1/KV/R2)
   --skip-web-ui-build         Skip rebuilding web-ui/dist before start
 
-The Worker compile uses worker-build --dev. wrangler deploy stays --release.
+The Worker compile uses worker-build --dev. just deploy (cf deploy) stays --release.
 `;
 }
 

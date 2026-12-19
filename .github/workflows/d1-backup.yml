@@ -9,8 +9,8 @@ name: D1 backup
 # (forks and fresh clones stay green). A manual run, or a run with only some of
 # the settings below, fails and names what is missing.
 #
-# The database name and id come from the `DB` entry of wrangler.toml unless
-# the D1_BACKUP_DATABASE_* variables override them.
+# The database name and id come from the `DB` binding in cloudflare.config.ts
+# unless the D1_BACKUP_DATABASE_* variables override them.
 
 on:
   schedule:
@@ -100,28 +100,31 @@ jobs:
         if: steps.config.outputs.ready == 'true'
         run: |
           npm install --prefix "$RUNNER_TEMP/tools" --no-audit --no-fund "wrangler@$WRANGLER_VERSION"
+          # cloudflare.config.ts imports cf/config, pinned in the root package.json.
+          npm ci --no-audit --no-fund
           sudo apt-get update -q
           sudo apt-get install -y -q age
           age --version
 
-      # The database is the `DB` entry of wrangler.toml unless a variable
-      # names another one. Its id is not a secret; the repository commits it.
+      # The database is the `DB` binding in cloudflare.config.ts unless a
+      # variable names another one. Its id is not a secret; the repository
+      # commits it.
       - name: Resolve the database
         id: database
         if: steps.config.outputs.ready == 'true'
         run: |
-          python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import os, tomllib
-          with open("wrangler.toml", "rb") as handle:
-              entries = tomllib.load(handle).get("d1_databases", [])
-          entry = next((e for e in entries if e.get("binding") == "DB"), {})
-          name = os.environ["DATABASE_NAME"] or entry.get("database_name", "")
-          ident = os.environ["DATABASE_ID"] or entry.get("database_id", "")
-          if not name or not ident:
-              raise SystemExit("::error::no D1 database: wrangler.toml has no DB entry and D1_BACKUP_DATABASE_NAME/ID are unset")
-          print(f"name={name}")
-          print(f"id={ident}")
-          PY
+          node --input-type=module - <<'JS' >> "$GITHUB_OUTPUT"
+          const { instanceDatabase } = await import("./scripts/lib/cloudflare_config.mjs");
+          const configured = await instanceDatabase().catch(() => ({}));
+          const name = process.env.DATABASE_NAME || configured.name;
+          const id = process.env.DATABASE_ID || configured.id;
+          if (!name || !id) {
+            console.error("::error::no D1 database: cloudflare.config.ts has no DB binding and D1_BACKUP_DATABASE_NAME/ID are unset");
+            process.exit(1);
+          }
+          console.log(`name=${name}`);
+          console.log(`id=${id}`);
+          JS
 
       - name: Export D1
         id: export
@@ -134,7 +137,7 @@ jobs:
           work="$RUNNER_TEMP/d1-backup"
           mkdir -p "$work"
           # A config of its own: the database by id, so the token needs no
-          # list permission and wrangler.toml's build step never runs.
+          # list permission and the Worker's build step never runs.
           node -e '
             const [file, name, id, account] = process.argv.slice(1);
             require("node:fs").writeFileSync(file, JSON.stringify({

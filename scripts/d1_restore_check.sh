@@ -6,7 +6,7 @@
 #
 #   scripts/d1_restore_check.sh <backup.sql.gz.age> <age-identity-file> [--keep]
 #
-# Needs `age` and `wrangler` on PATH (the Nix dev shell has wrangler). --keep
+# Needs `age` and `wrangler` on PATH (`npm ci`, then the Nix dev shell). --keep
 # leaves the decrypted dump and the scratch database in place (the path is
 # printed) instead of deleting them. The dump holds account private keys and
 # private posts: keep it only on an encrypted disk. See
@@ -21,7 +21,7 @@ backup="$(realpath "$1")"
 identity="$(realpath "$2")"
 keep="${3:-}"
 repo="$(cd "$(dirname "$0")/.." && pwd)"
-command -v wrangler > /dev/null || { echo "wrangler not on PATH (use nix develop)" >&2; exit 1; }
+command -v wrangler > /dev/null || { echo "wrangler not on PATH (run npm ci, then use nix develop)" >&2; exit 1; }
 command -v age > /dev/null || { echo "age not on PATH" >&2; exit 1; }
 
 umask 077

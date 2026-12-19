@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { instanceDatabase } from "./lib/cloudflare_config.mjs";
+import { d1Run } from "./lib/d1.mjs";
 /**
  * Backfill remote_status_mentions for remote statuses stored before migration
  * 112, from the Mention tags in their raw ActivityPub object. Mention
@@ -11,11 +13,10 @@
  *   node scripts/backfill_remote_status_mentions.mjs --instance-domain example.com --dry-run
  *   node scripts/backfill_remote_status_mentions.mjs --instance-domain example.com --remote
  */
-import { spawnSync } from "node:child_process";
 
 const args = new Set(process.argv.slice(2));
-const database = valueAfter("--database") ?? "DB";
-const remoteMode = args.has("--local") ? "--local" : "--remote";
+const databaseId = valueAfter("--database-id") ?? (await instanceDatabase()).id;
+const local = args.has("--local");
 const dryRun = args.has("--dry-run");
 const instanceDomain = valueAfter("--instance-domain");
 
@@ -28,21 +29,13 @@ function sqlString(value) {
   return `'${String(value).replaceAll("'", "''")}'`;
 }
 
-function wrangler(command) {
-  const result = spawnSync(
-    "wrangler",
-    ["d1", "execute", database, remoteMode, "--json", "--command", command],
-    { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 },
-  );
-  if (result.status !== 0) {
-    throw new Error(result.stderr || result.stdout || `wrangler exited with ${result.status}`);
-  }
-  return JSON.parse(result.stdout);
+function d1(command) {
+  const { rows, meta } = d1Run(databaseId, command, { local });
+  return [{ results: rows, meta }];
 }
 
 function resultRows(output) {
-  const first = Array.isArray(output) ? output[0] : output;
-  return first?.results ?? first?.result?.[0]?.results ?? [];
+  return output[0]?.results ?? [];
 }
 
 export function backfillSql(domain) {
@@ -84,7 +77,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (dryRun) {
     console.log(sql);
     const pending = resultRows(
-      wrangler(
+      d1(
         `SELECT COUNT(*) AS statuses
          FROM remote_statuses rs
          WHERE json_valid(rs.raw_object_json)
@@ -94,7 +87,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     );
     console.log(`statuses with tags and no mention rows: ${pending[0]?.statuses ?? 0}`);
   } else {
-    const output = wrangler(sql);
+    const output = d1(sql);
     const first = Array.isArray(output) ? output[0] : output;
     console.log(`inserted ${first?.meta?.changes ?? 0} remote_status_mentions row(s)`);
   }

@@ -52,7 +52,7 @@ web-ui-dev *args:
 # Approve a pending account by username or e-mail, e.g. the first admin:
 #   just approve-account --remote alice
 approve-account *args:
-    bash scripts/approve_account.sh {{args}}
+    node scripts/approve_account.mjs {{args}}
 
 # D1 statements and serial rounds per API request on a seeded local DB
 # (build the worker first); see scripts/query_count/run.sh.

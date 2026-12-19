@@ -10,12 +10,12 @@ This directory is the documentation entry point for `cfwdon`. The root [README](
 - [Development Workflow](getting-started/development.md)
   Local environment setup, common validation commands, local Worker execution, worker module layers, model checking, and compatibility document refresh steps.
 - [Clone And Run](getting-started/clone-and-run.md)
-  Fresh clone bootstrap, `wrangler.toml.example` setup, Cloudflare resource creation, migrations, and first deploy steps.
+  Fresh clone bootstrap, `cloudflare.config.example.ts` setup, Cloudflare resource creation, migrations, and first deploy steps.
 
 ### Reference
 
 - [Configuration Reference](reference/configuration.md)
-  Cloudflare bindings, Worker/D1 placement, `wrangler.toml` vars, secrets, and runtime configuration behavior.
+  Cloudflare bindings, Worker/D1 placement, `cloudflare.config.ts` vars, secrets, and runtime configuration behavior.
 - [Model Refinement Mapping](reference/model-refinement.md)
   How the Stateright models in `crates/cfwdon-models` map onto `cfwdon-domain` steps and worker guards.
 - [Mastodon API Compatibility](mastodon-api-compat/README.md)

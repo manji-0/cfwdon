@@ -1,16 +1,17 @@
 #!/usr/bin/env node
+import { instanceDatabase } from "./lib/cloudflare_config.mjs";
+import { d1Run } from "./lib/d1.mjs";
 /**
  * Backfill unresolved Announce boost targets into remote_statuses.
  *
  *   node scripts/backfill_boost_targets.mjs --dry-run
  *   node scripts/backfill_boost_targets.mjs --remote
  */
-import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 
 const args = new Set(process.argv.slice(2));
-const database = valueAfter("--database") ?? "cfwdon";
-const remoteMode = args.has("--local") ? "--local" : "--remote";
+const databaseId = valueAfter("--database-id") ?? (await instanceDatabase()).id;
+const local = args.has("--local");
 const dryRun = args.has("--dry-run");
 const PUBLIC = "https://www.w3.org/ns/activitystreams#Public";
 
@@ -79,21 +80,13 @@ function sanitizeSummaryHtml(summary) {
   return sanitizeRemoteStatusHtml(summary);
 }
 
-function wrangler(command) {
-  const result = spawnSync(
-    "wrangler",
-    ["d1", "execute", database, remoteMode, "--json", "--command", command],
-    { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 },
-  );
-  if (result.status !== 0) {
-    throw new Error(result.stderr || result.stdout || `wrangler exited with ${result.status}`);
-  }
-  return JSON.parse(result.stdout);
+function d1(command) {
+  const { rows, meta } = d1Run(databaseId, command, { local });
+  return [{ results: rows, meta }];
 }
 
 function resultRows(output) {
-  const first = Array.isArray(output) ? output[0] : output;
-  return first?.results ?? first?.result?.[0]?.results ?? [];
+  return output[0]?.results ?? [];
 }
 
 function asId(value) {
@@ -317,7 +310,7 @@ function upsertStatusSql(status) {
 }
 
 const unresolved = resultRows(
-  wrangler(`SELECT DISTINCT b.boost_of_uri AS uri
+  d1(`SELECT DISTINCT b.boost_of_uri AS uri
      FROM remote_statuses b
      WHERE b.boost_of_uri IS NOT NULL
        AND NOT EXISTS (
@@ -391,8 +384,8 @@ for (const uri of unresolved) {
       continue;
     }
 
-    wrangler(upsertActorSql(actor));
-    wrangler(upsertStatusSql(status));
+    d1(upsertActorSql(actor));
+    d1(upsertStatusSql(status));
     console.log(`ok: ${uri}`);
     ok += 1;
   } catch (error) {
