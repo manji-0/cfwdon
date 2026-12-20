@@ -49,7 +49,6 @@ export default defineConfig(({ mode }) => {
           codeSplitting: {
             groups: [
               { name: "neverthrow", test: /node_modules[/\\]neverthrow(?:[/\\]|$)/ },
-              { name: "arktype", test: /node_modules[/\\]arktype(?:[/\\]|$)/ },
               {
                 name: "react-vendor",
                 test: /node_modules[/\\](?:@tanstack[/\\]react-router|react-dom|react)(?:[/\\]|$)/,

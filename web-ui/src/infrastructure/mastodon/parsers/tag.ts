@@ -1,26 +1,30 @@
 import type { FollowedTag } from "@/domain/tags/followed-tag";
-import { type } from "arktype";
+import * as v from "valibot";
+import { NonEmptyString, maybeNull } from "@/infrastructure/mastodon/parsers/definitions";
 
-const TagHistoryParser = type({
-  day: "string",
-  uses: "string",
-  accounts: "string",
+const TagHistoryApi = v.object({
+  day: v.string(),
+  uses: v.string(),
+  accounts: v.string(),
 });
 
-export const parseFollowedTag = type({
-  id: "string>0",
-  name: "string>0",
-  url: "string",
-  "following?": "boolean | null",
-  "history?": TagHistoryParser.array(),
-}).pipe(
-  (value): FollowedTag => ({
-    id: value.id,
-    name: value.name,
-    url: value.url,
-    following: value.following ?? true,
-    history: value.history ?? [],
+export const parseFollowedTag = v.pipe(
+  v.object({
+    id: NonEmptyString,
+    name: NonEmptyString,
+    url: v.string(),
+    following: maybeNull(v.boolean()),
+    history: v.optional(v.array(TagHistoryApi)),
   }),
+  v.transform(
+    (value): FollowedTag => ({
+      id: value.id,
+      name: value.name,
+      url: value.url,
+      following: value.following ?? true,
+      history: value.history ?? [],
+    }),
+  ),
 );
 
-export const parseFollowedTagList = type(parseFollowedTag, "[]");
+export const parseFollowedTagList = v.array(parseFollowedTag);

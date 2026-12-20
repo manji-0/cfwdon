@@ -2,8 +2,13 @@ import type { AccountProfile, AccountRef } from "@/domain/account/account";
 import type { AccountCredentials } from "@/domain/account/credentials";
 import type { ProfileField } from "@/domain/account/profile-field";
 import type { AccountSummary } from "@/domain/session/account";
-import { type } from "arktype";
-import { mastodon } from "@/infrastructure/mastodon/parsers/definitions";
+import * as v from "valibot";
+import {
+  AccountCredentialsApi,
+  AccountProfileApi,
+  AccountRefApi,
+  AccountSummaryApi,
+} from "@/infrastructure/mastodon/parsers/definitions";
 import { toCustomEmojis } from "@/infrastructure/mastodon/parsers/emoji";
 
 const toProfileFields = (
@@ -15,21 +20,23 @@ const toProfileFields = (
     verifiedAt: field.verified_at ?? null,
   }));
 
-export const parseAccountRef = mastodon.type("AccountRefApi").pipe(
-  (value): AccountRef => ({
+export const parseAccountRef = v.pipe(
+  AccountRefApi,
+  v.transform((value): AccountRef => ({
     id: value.id,
     username: value.username,
     acct: value.acct,
     displayName: value.display_name,
     avatar: value.avatar,
     emojis: toCustomEmojis(value.emojis),
-  }),
+  })),
 );
 
-export const parseAccountRefList = type(parseAccountRef, "[]");
+export const parseAccountRefList = v.array(parseAccountRef);
 
-export const parseAccountProfile = mastodon.type("AccountProfileApi").pipe(
-  (value): AccountProfile => ({
+export const parseAccountProfile = v.pipe(
+  AccountProfileApi,
+  v.transform((value): AccountProfile => ({
     id: value.id,
     username: value.username,
     acct: value.acct,
@@ -45,13 +52,14 @@ export const parseAccountProfile = mastodon.type("AccountProfileApi").pipe(
     discoverable: value.discoverable ?? true,
     fields: toProfileFields(value.fields),
     emojis: toCustomEmojis(value.emojis),
-  }),
+  })),
 );
 
-export const parseAccountProfileList = type(parseAccountProfile, "[]");
+export const parseAccountProfileList = v.array(parseAccountProfile);
 
-export const parseAccountCredentials = mastodon.type("AccountCredentialsApi").pipe(
-  (value): AccountCredentials => ({
+export const parseAccountCredentials = v.pipe(
+  AccountCredentialsApi,
+  v.transform((value): AccountCredentials => ({
     id: value.id,
     displayName: value.display_name,
     note: value.note,
@@ -70,16 +78,17 @@ export const parseAccountCredentials = mastodon.type("AccountCredentialsApi").pi
       language: value.source.language,
       quotePolicy: value.source.quote_policy,
     },
-  }),
+  })),
 );
 
-export const parseAccountSummary = mastodon.type("AccountSummaryApi").pipe(
-  (value): AccountSummary => ({
+export const parseAccountSummary = v.pipe(
+  AccountSummaryApi,
+  v.transform((value): AccountSummary => ({
     id: value.id,
     username: value.username,
     displayName: value.display_name,
     acct: value.acct,
     avatar: value.avatar,
     instanceName: value.instance_name,
-  }),
+  })),
 );

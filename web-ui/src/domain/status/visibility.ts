@@ -23,7 +23,7 @@ export const Visibility = {
       case "direct":
         return Visibility.direct();
       default:
-        // Unknown wire values are treated as public. ArkType rejects them at the parser.
+        // Unknown wire values are treated as public. The parser rejects them.
         return Visibility.public();
     }
   },

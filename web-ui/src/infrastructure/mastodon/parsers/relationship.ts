@@ -1,9 +1,10 @@
 import type { Relationship } from "@/domain/account/relationship";
-import { type } from "arktype";
-import { mastodon } from "@/infrastructure/mastodon/parsers/definitions";
+import * as v from "valibot";
+import { RelationshipApi } from "@/infrastructure/mastodon/parsers/definitions";
 
-export const parseRelationship = mastodon.type("RelationshipApi").pipe(
-  (value): Relationship => ({
+export const parseRelationship = v.pipe(
+  RelationshipApi,
+  v.transform((value): Relationship => ({
     id: value.id,
     following: value.following,
     followedBy: value.followed_by,
@@ -13,7 +14,7 @@ export const parseRelationship = mastodon.type("RelationshipApi").pipe(
     requestedBy: value.requested_by,
     showingReblogs: value.showing_reblogs ?? true,
     notifying: value.notifying ?? false,
-  }),
+  })),
 );
 
-export const parseRelationshipList = type(parseRelationship, "[]");
+export const parseRelationshipList = v.array(parseRelationship);

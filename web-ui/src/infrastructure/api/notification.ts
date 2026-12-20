@@ -8,7 +8,7 @@ import {
 } from "@/infrastructure/http/mastodon-fetch";
 import { parseMastodon } from "@/infrastructure/mastodon/parse";
 import { parseNotificationList } from "@/infrastructure/mastodon/parsers/notification";
-import { type } from "arktype";
+import * as v from "valibot";
 
 export type NotificationsQuery = Readonly<{
   maxId?: string;
@@ -28,9 +28,7 @@ export const fetchNotifications = (
   );
 };
 
-const UnreadCountParser = type({
-  count: "number",
-});
+const UnreadCountParser = v.object({ count: v.number() });
 
 export const fetchUnreadNotificationCount = (): ResultAsync<number, MastodonFetchError> =>
   mastodonFetchJson("/api/v1/notifications/unread_count").andThen((raw) =>

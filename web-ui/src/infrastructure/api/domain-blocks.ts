@@ -1,4 +1,4 @@
-import { type } from "arktype";
+import * as v from "valibot";
 import { type ResultAsync } from "neverthrow";
 import type { MastodonFetchError } from "@/domain/errors/http-error";
 import {
@@ -8,7 +8,7 @@ import {
 } from "@/infrastructure/http/mastodon-fetch";
 import { parseMastodon } from "@/infrastructure/mastodon/parse";
 
-const DomainListParser = type("string[]");
+const DomainListParser = v.array(v.string());
 
 export const fetchDomainBlocks = (): ResultAsync<ReadonlyArray<string>, MastodonFetchError> =>
   mastodonFetchJson("/api/v1/domain_blocks").andThen((raw) =>

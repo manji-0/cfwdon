@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isArkError } from "@/infrastructure/mastodon/parse";
+import { parseOrNull } from "@/infrastructure/mastodon/parse";
 import { parseCustomEmojiList } from "@/infrastructure/mastodon/parsers/emoji";
 import { parseKeywordFilter } from "@/infrastructure/mastodon/parsers/filter";
 import {
@@ -14,32 +14,32 @@ import { parseFeaturedTag, parseFeaturedTagSuggestionList } from "@/infrastructu
 
 describe("high-priority Mastodon parsers", () => {
   it("parses status source and translation", () => {
-    const source = parseStatusSource({
+    const source = parseOrNull(parseStatusSource, {
       id: "1",
       text: "hello",
       spoiler_text: "cw",
     });
-    expect(isArkError(source)).toBe(false);
-    if (!isArkError(source)) {
+    expect(source).not.toBeNull();
+    if (source !== null) {
       expect(source).toEqual({ id: "1", text: "hello", spoilerText: "cw" });
     }
 
-    const translation = parseStatusTranslation({
+    const translation = parseOrNull(parseStatusTranslation, {
       content: "<p>こんにちは</p>",
       spoiler_text: "",
       detected_source_language: "en",
       language: "ja",
       provider: "cfwdon",
     });
-    expect(isArkError(translation)).toBe(false);
-    if (!isArkError(translation)) {
+    expect(translation).not.toBeNull();
+    if (translation !== null) {
       expect(translation.content).toBe("<p>こんにちは</p>");
       expect(translation.provider).toBe("cfwdon");
     }
   });
 
   it("parses v2 keyword filters", () => {
-    const result = parseKeywordFilter({
+    const result = parseOrNull(parseKeywordFilter, {
       id: "filter-1",
       title: "spam",
       context: ["home", "notifications"],
@@ -48,8 +48,8 @@ describe("high-priority Mastodon parsers", () => {
       keywords: [{ id: "kw-1", keyword: "ads", whole_word: false }],
       statuses: [],
     });
-    expect(isArkError(result)).toBe(false);
-    if (isArkError(result)) {
+    expect(result).not.toBeNull();
+    if (result === null) {
       return;
     }
     expect(result.title).toBe("spam");
@@ -57,7 +57,7 @@ describe("high-priority Mastodon parsers", () => {
   });
 
   it("parses custom emojis and followed tags", () => {
-    const emojis = parseCustomEmojiList([
+    const emojis = parseOrNull(parseCustomEmojiList, [
       {
         shortcode: "blobcat",
         url: "https://example.test/blobcat.png",
@@ -66,20 +66,20 @@ describe("high-priority Mastodon parsers", () => {
         category: "cats",
       },
     ]);
-    expect(isArkError(emojis)).toBe(false);
-    if (!isArkError(emojis)) {
+    expect(emojis).not.toBeNull();
+    if (emojis !== null) {
       expect(emojis[0]?.shortcode).toBe("blobcat");
     }
 
-    const tag = parseFollowedTag({
+    const tag = parseOrNull(parseFollowedTag, {
       id: "fediverse",
       name: "fediverse",
       url: "https://example.test/tags/fediverse",
       following: true,
       history: [{ day: "2026-08-22", uses: "3", accounts: "2" }],
     });
-    expect(isArkError(tag)).toBe(false);
-    if (!isArkError(tag)) {
+    expect(tag).not.toBeNull();
+    if (tag !== null) {
       expect(tag.following).toBe(true);
     }
   });
@@ -87,7 +87,7 @@ describe("high-priority Mastodon parsers", () => {
 
 describe("profile and scheduled parsers", () => {
   it("maps profile fields, bot, and discoverable", () => {
-    const result = parseAccountProfile({
+    const result = parseOrNull(parseAccountProfile, {
       id: "1",
       username: "alice",
       acct: "alice",
@@ -103,8 +103,8 @@ describe("profile and scheduled parsers", () => {
       discoverable: false,
       fields: [{ name: "site", value: "<a href=\"https://example.test\">ex</a>", verified_at: null }],
     });
-    expect(isArkError(result)).toBe(false);
-    if (isArkError(result)) {
+    expect(result).not.toBeNull();
+    if (result === null) {
       return;
     }
     expect(result.locked).toBe(true);
@@ -114,7 +114,7 @@ describe("profile and scheduled parsers", () => {
   });
 
   it("parses scheduled status params", () => {
-    const result = parseScheduledStatus({
+    const result = parseOrNull(parseScheduledStatus, {
       id: "sched-1",
       scheduled_at: "2026-09-07T12:00:00.000Z",
       params: {
@@ -124,8 +124,8 @@ describe("profile and scheduled parsers", () => {
         sensitive: false,
       },
     });
-    expect(isArkError(result)).toBe(false);
-    if (isArkError(result)) {
+    expect(result).not.toBeNull();
+    if (result === null) {
       return;
     }
     expect(result.text).toBe("later");
@@ -135,7 +135,7 @@ describe("profile and scheduled parsers", () => {
 
 describe("announcement and featured tag parsers", () => {
   it("parses announcements with read state", () => {
-    const result = parseAnnouncement({
+    const result = parseOrNull(parseAnnouncement, {
       id: "ann-1",
       content: "<p>Hello</p>",
       read: false,
@@ -145,8 +145,8 @@ describe("announcement and featured tag parsers", () => {
       emojis: [],
       reactions: [],
     });
-    expect(isArkError(result)).toBe(false);
-    if (isArkError(result)) {
+    expect(result).not.toBeNull();
+    if (result === null) {
       return;
     }
     expect(result.id).toBe("ann-1");
@@ -155,15 +155,15 @@ describe("announcement and featured tag parsers", () => {
   });
 
   it("parses featured tags", () => {
-    const result = parseFeaturedTag({
+    const result = parseOrNull(parseFeaturedTag, {
       id: "cfwdon",
       name: "cfwdon",
       url: "https://example.test/@alice/tagged/cfwdon",
       statuses_count: 4,
       last_status_at: "2026-09-01T00:00:00.000Z",
     });
-    expect(isArkError(result)).toBe(false);
-    if (isArkError(result)) {
+    expect(result).not.toBeNull();
+    if (result === null) {
       return;
     }
     expect(result.name).toBe("cfwdon");
@@ -171,9 +171,9 @@ describe("announcement and featured tag parsers", () => {
   });
 
   it("parses featured tag suggestions without an id", () => {
-    const result = parseFeaturedTagSuggestionList([{ name: "rust" }]);
-    expect(isArkError(result)).toBe(false);
-    if (isArkError(result)) {
+    const result = parseOrNull(parseFeaturedTagSuggestionList, [{ name: "rust" }]);
+    expect(result).not.toBeNull();
+    if (result === null) {
       return;
     }
     expect(result[0]).toEqual({

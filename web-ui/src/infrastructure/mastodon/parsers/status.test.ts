@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Status } from "@/domain/status/status";
-import { isArkError } from "@/infrastructure/mastodon/parse";
+import { parseOrNull } from "@/infrastructure/mastodon/parse";
 import { parseStatus } from "@/infrastructure/mastodon/parsers/status";
 
 const sampleCard = {
@@ -30,9 +30,9 @@ const basePayload = {
 
 describe("parseStatus card", () => {
   it("maps preview card fields from the API payload", () => {
-    const result = parseStatus({ ...basePayload, card: sampleCard });
-    expect(isArkError(result)).toBe(false);
-    if (isArkError(result)) {
+    const result = parseOrNull(parseStatus, { ...basePayload, card: sampleCard });
+    expect(result).not.toBeNull();
+    if (result === null) {
       return;
     }
 
@@ -49,9 +49,9 @@ describe("parseStatus card", () => {
   });
 
   it("defaults card to null when absent", () => {
-    const result = parseStatus(basePayload);
-    expect(isArkError(result)).toBe(false);
-    if (isArkError(result)) {
+    const result = parseOrNull(parseStatus, basePayload);
+    expect(result).not.toBeNull();
+    if (result === null) {
       return;
     }
 
@@ -61,7 +61,7 @@ describe("parseStatus card", () => {
 
 describe("parseStatus boost", () => {
   it("wraps a reblog as Boost around Original", () => {
-    const result = parseStatus({
+    const result = parseOrNull(parseStatus, {
       ...basePayload,
       id: "boost-1",
       account: {
@@ -73,8 +73,8 @@ describe("parseStatus boost", () => {
       },
       reblog: { ...basePayload, id: "orig-1" },
     });
-    expect(isArkError(result)).toBe(false);
-    if (isArkError(result)) {
+    expect(result).not.toBeNull();
+    if (result === null) {
       return;
     }
     expect(result.kind).toBe("Boost");
@@ -90,7 +90,7 @@ describe("parseStatus boost", () => {
 
 describe("parseStatus poll", () => {
   it("maps poll fields from the API payload", () => {
-    const result = parseStatus({
+    const result = parseOrNull(parseStatus, {
       ...basePayload,
       poll: {
         id: "poll-1",
@@ -107,8 +107,8 @@ describe("parseStatus poll", () => {
         ],
       },
     });
-    expect(isArkError(result)).toBe(false);
-    if (isArkError(result)) {
+    expect(result).not.toBeNull();
+    if (result === null) {
       return;
     }
     expect(Status.displayBody(result).poll).toEqual({
@@ -130,7 +130,7 @@ describe("parseStatus poll", () => {
 
 describe("parseStatus high-priority fields", () => {
   it("maps pin, edit timestamp, and nested quotes", () => {
-    const result = parseStatus({
+    const result = parseOrNull(parseStatus, {
       ...basePayload,
       pinned: true,
       edited_at: "2026-08-22T01:00:00.000Z",
@@ -143,8 +143,8 @@ describe("parseStatus high-priority fields", () => {
         },
       },
     });
-    expect(isArkError(result)).toBe(false);
-    if (isArkError(result)) {
+    expect(result).not.toBeNull();
+    if (result === null) {
       return;
     }
     const body = Status.displayBody(result);
@@ -170,7 +170,7 @@ describe("parseStatus high-priority fields", () => {
   });
 
   it("accepts quote:null and edited_at:null from Worker payloads", () => {
-    const result = parseStatus({
+    const result = parseOrNull(parseStatus, {
       ...basePayload,
       edited_at: null,
       quote: null,
@@ -178,8 +178,8 @@ describe("parseStatus high-priority fields", () => {
       card: null,
       poll: null,
     });
-    expect(isArkError(result)).toBe(false);
-    if (isArkError(result)) {
+    expect(result).not.toBeNull();
+    if (result === null) {
       return;
     }
     const body = Status.displayBody(result);
@@ -205,18 +205,18 @@ describe("parseStatus bookmarked", () => {
   } as const;
 
   it("defaults bookmarked to false when missing", () => {
-    const result = parseStatus(baseStatus);
-    expect(isArkError(result)).toBe(false);
-    if (isArkError(result)) {
+    const result = parseOrNull(parseStatus, baseStatus);
+    expect(result).not.toBeNull();
+    if (result === null) {
       return;
     }
     expect(Status.displayBody(result).bookmarked).toBe(false);
   });
 
   it("parses bookmarked true", () => {
-    const result = parseStatus({ ...baseStatus, bookmarked: true });
-    expect(isArkError(result)).toBe(false);
-    if (isArkError(result)) {
+    const result = parseOrNull(parseStatus, { ...baseStatus, bookmarked: true });
+    expect(result).not.toBeNull();
+    if (result === null) {
       return;
     }
     expect(Status.displayBody(result).bookmarked).toBe(true);
@@ -226,13 +226,13 @@ describe("parseStatus bookmarked", () => {
 describe("parseStatus emojis", () => {
   it("maps status and account custom emojis", () => {
     const blobcat = { shortcode: "blobcat", url: "https://remote.example/b.gif", static_url: "https://remote.example/b.png" };
-    const result = parseStatus({
+    const result = parseOrNull(parseStatus, {
       ...basePayload,
       emojis: [blobcat],
       account: { ...basePayload.account, display_name: "Alice :blobcat:", emojis: [blobcat] },
     });
-    expect(isArkError(result)).toBe(false);
-    if (isArkError(result)) {
+    expect(result).not.toBeNull();
+    if (result === null) {
       return;
     }
     const expected = [
@@ -250,8 +250,8 @@ describe("parseStatus emojis", () => {
   });
 
   it("defaults emojis to empty when absent", () => {
-    const result = parseStatus(basePayload);
-    if (isArkError(result)) {
+    const result = parseOrNull(parseStatus, basePayload);
+    if (result === null) {
       throw new Error("parse failed");
     }
     expect(Status.displayBody(result).emojis).toEqual([]);

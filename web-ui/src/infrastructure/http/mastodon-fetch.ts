@@ -2,7 +2,7 @@ import { errAsync, okAsync, ResultAsync } from "neverthrow";
 import { HttpError, type MastodonFetchError } from "@/domain/errors/http-error";
 import type { Page, PageQuery } from "@/domain/pagination";
 import { takeEarlyFetch } from "@/infrastructure/http/early-fetch";
-import { parseMastodon, type ArkParser } from "@/infrastructure/mastodon/parse";
+import { parseMastodon, type Parser } from "@/infrastructure/mastodon/parse";
 
 type JsonResult<T> = ResultAsync<T, MastodonFetchError>;
 
@@ -87,7 +87,7 @@ export const mastodonFetchJson = (
 /** GET a paginated collection and page it by the `Link: rel="next"` cursor. */
 export const mastodonFetchPage = <T>(
   path: string,
-  parser: ArkParser<ReadonlyArray<T>>,
+  parser: Parser<ReadonlyArray<T>>,
 ): ResultAsync<Page<T>, MastodonFetchError> =>
   fetchOkResponse(path).andThen((response) =>
     parseJson(response).andThen((raw) =>

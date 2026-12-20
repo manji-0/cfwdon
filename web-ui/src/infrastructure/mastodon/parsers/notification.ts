@@ -1,8 +1,9 @@
-import { type } from "arktype";
+import * as v from "valibot";
 import { Notification } from "@/domain/notification/notification";
 import type { Notification as NotificationState } from "@/domain/notification/notification";
 import type { Status } from "@/domain/status/status";
 import { parseAccountRef } from "@/infrastructure/mastodon/parsers/account";
+import { NonEmptyString } from "@/infrastructure/mastodon/parsers/definitions";
 import { parseStatus } from "@/infrastructure/mastodon/parsers/status";
 
 const notificationFromPayload = (value: {
@@ -48,14 +49,16 @@ const notificationFromPayload = (value: {
   }
 };
 
-const NotificationParser = type({
-  id: "string>0",
-  type: "string>0",
-  group_key: "string",
-  created_at: "string",
-  account: parseAccountRef,
-  "status?": parseStatus,
-}).pipe((value) => notificationFromPayload(value));
+export const parseNotification = v.pipe(
+  v.object({
+    id: NonEmptyString,
+    type: NonEmptyString,
+    group_key: v.string(),
+    created_at: v.string(),
+    account: parseAccountRef,
+    status: v.optional(parseStatus),
+  }),
+  v.transform(notificationFromPayload),
+);
 
-export const parseNotification = NotificationParser;
-export const parseNotificationList = type(NotificationParser, "[]");
+export const parseNotificationList = v.array(parseNotification);

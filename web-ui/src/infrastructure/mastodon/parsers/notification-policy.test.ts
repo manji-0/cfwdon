@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { parseNotificationPolicy } from "@/infrastructure/mastodon/parsers/notification-policy";
-import { isArkError } from "@/infrastructure/mastodon/parse";
+import { parseOrNull } from "@/infrastructure/mastodon/parse";
 
 describe("parseNotificationPolicy", () => {
   it("parses worker notification policy payloads", () => {
-    const result = parseNotificationPolicy({
+    const result = parseOrNull(parseNotificationPolicy, {
       for_not_following: "accept",
       for_not_followers: "filter",
       for_new_accounts: "accept",
@@ -12,8 +12,8 @@ describe("parseNotificationPolicy", () => {
       for_limited_accounts: "filter",
     });
 
-    if (isArkError(result)) {
-      throw new Error(result.summary);
+    if (result === null) {
+      throw new Error("payload did not parse");
     }
 
     expect(result.forNotFollowing).toBe("accept");

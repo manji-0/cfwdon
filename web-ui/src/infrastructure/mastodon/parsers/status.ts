@@ -1,6 +1,5 @@
 import type { AccountRef } from "@/domain/account/account";
 import { MediaAttachment } from "@/domain/media/attachment";
-import type { Poll } from "@/domain/status/poll";
 import { PreviewCard } from "@/domain/status/preview-card";
 import {
   Status,
@@ -8,71 +7,10 @@ import {
   type StatusContext,
 } from "@/domain/status/status";
 import { Visibility } from "@/domain/status/visibility";
-import { type } from "arktype";
-import { mastodon } from "@/infrastructure/mastodon/parsers/definitions";
+import * as v from "valibot";
+import { StatusPayloadApi, type StatusPayload } from "@/infrastructure/mastodon/parsers/definitions";
 import { toCustomEmojis } from "@/infrastructure/mastodon/parsers/emoji";
-import { parsePoll } from "@/infrastructure/mastodon/parsers/poll";
-
-type StatusPayload = {
-  id: string;
-  created_at: string;
-  content: string;
-  spoiler_text?: string;
-  sensitive?: boolean;
-  visibility: "public" | "unlisted" | "private" | "direct";
-  in_reply_to_id?: string | null;
-  replies_count?: number;
-  reblogs_count?: number;
-  favourites_count?: number;
-  favourited?: boolean;
-  reblogged?: boolean;
-  bookmarked?: boolean;
-  muted?: boolean;
-  account: {
-    id: string;
-    username: string;
-    acct: string;
-    display_name: string;
-    avatar: string;
-    emojis?: Array<{ shortcode: string; url: string; static_url?: string }>;
-  };
-  emojis?: Array<{ shortcode: string; url: string; static_url?: string }>;
-  media_attachments?: Array<{
-    id: string;
-    type: string;
-    url: string;
-    preview_url?: string;
-    description?: string | null;
-  }>;
-  card?: {
-    url: string;
-    title: string;
-    description: string;
-    type: string;
-    provider_name: string;
-    provider_url: string;
-    image?: string | null;
-    blurhash?: string | null;
-  } | null;
-  poll?: {
-    id: string;
-    expires_at?: string | null;
-    expired: boolean;
-    multiple: boolean;
-    votes_count: number;
-    voters_count?: number | null;
-    voted?: boolean;
-    own_votes?: number[];
-    options: Array<{ title: string; votes_count?: number | null }>;
-  } | null;
-  pinned?: boolean;
-  edited_at?: string | null;
-  quote?: {
-    state: string;
-    quoted_status?: StatusPayload | null;
-  } | null;
-  reblog?: StatusPayload | null;
-};
+import { toPoll } from "@/infrastructure/mastodon/parsers/poll";
 
 const toAccountRef = (account: StatusPayload["account"]): AccountRef => ({
   id: account.id,
@@ -103,27 +41,6 @@ const toMediaAttachment = (
   previewUrl: media.preview_url ?? media.url,
   description: media.description ?? null,
 });
-
-const toPoll = (poll: NonNullable<StatusPayload["poll"]>): Poll => {
-  const parsed = parsePoll(poll);
-  if (parsed instanceof type.errors) {
-    return {
-      id: poll.id,
-      expiresAt: poll.expires_at ?? "",
-      expired: poll.expired,
-      multiple: poll.multiple,
-      votesCount: poll.votes_count,
-      votersCount: poll.voters_count ?? null,
-      voted: poll.voted ?? false,
-      ownVotes: poll.own_votes ?? [],
-      options: poll.options.map((option) => ({
-        title: option.title,
-        votesCount: option.votes_count ?? null,
-      })),
-    };
-  }
-  return parsed;
-};
 
 const toOriginal = (payload: StatusPayload): OriginalStatus => {
   const nested = payload.reblog;
@@ -179,19 +96,14 @@ const toStatus = (payload: StatusPayload): Status => {
   });
 };
 
-const StatusParser = mastodon.type("StatusPayloadApi").pipe(toStatus);
-const StatusListParser = type(StatusParser, "[]");
-
-const StatusContextParser = type({
-  ancestors: StatusListParser,
-  descendants: StatusListParser,
-}).pipe(
-  (value): StatusContext => ({
-    ancestors: value.ancestors,
-    descendants: value.descendants,
-  }),
+export const parseStatus = v.pipe(StatusPayloadApi, v.transform(toStatus));
+export const parseStatusList = v.array(parseStatus);
+export const parseStatusContext = v.pipe(
+  v.object({ ancestors: parseStatusList, descendants: parseStatusList }),
+  v.transform(
+    (value): StatusContext => ({
+      ancestors: value.ancestors,
+      descendants: value.descendants,
+    }),
+  ),
 );
-
-export const parseStatus = StatusParser;
-export const parseStatusList = StatusListParser;
-export const parseStatusContext = StatusContextParser;

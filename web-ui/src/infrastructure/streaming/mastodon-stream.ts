@@ -3,7 +3,7 @@ import type { Conversation } from "@/domain/conversations/conversation";
 import { assertNever } from "@/domain/never";
 import type { Notification } from "@/domain/notification/notification";
 import type { Status } from "@/domain/status/status";
-import { isArkError } from "@/infrastructure/mastodon/parse";
+import { parseOrNull } from "@/infrastructure/mastodon/parse";
 import { parseConversation } from "@/infrastructure/mastodon/parsers/conversations";
 import { parseNotification } from "@/infrastructure/mastodon/parsers/notification";
 import { parseStatus } from "@/infrastructure/mastodon/parsers/status";
@@ -58,8 +58,8 @@ export const parseStreamingPayload = (
 
   if (eventName === "update") {
     try {
-      const status = parseStatus(JSON.parse(data) as unknown);
-      return isArkError(status) ? null : { kind: "Update", status };
+      const status = parseOrNull(parseStatus, JSON.parse(data) as unknown);
+      return status === null ? null : { kind: "Update", status };
     } catch {
       return null;
     }
@@ -67,8 +67,8 @@ export const parseStreamingPayload = (
 
   if (eventName === "notification") {
     try {
-      const notification = parseNotification(JSON.parse(data) as unknown);
-      return isArkError(notification) ? null : { kind: "Notification", notification };
+      const notification = parseOrNull(parseNotification, JSON.parse(data) as unknown);
+      return notification === null ? null : { kind: "Notification", notification };
     } catch {
       return null;
     }
@@ -76,8 +76,8 @@ export const parseStreamingPayload = (
 
   if (eventName === "conversation") {
     try {
-      const conversation = parseConversation(JSON.parse(data) as unknown);
-      return isArkError(conversation) ? null : { kind: "Conversation", conversation };
+      const conversation = parseOrNull(parseConversation, JSON.parse(data) as unknown);
+      return conversation === null ? null : { kind: "Conversation", conversation };
     } catch {
       return null;
     }
@@ -85,8 +85,8 @@ export const parseStreamingPayload = (
 
   if (eventName === "status.update") {
     try {
-      const status = parseStatus(JSON.parse(data) as unknown);
-      return isArkError(status) ? null : { kind: "StatusUpdate", status };
+      const status = parseOrNull(parseStatus, JSON.parse(data) as unknown);
+      return status === null ? null : { kind: "StatusUpdate", status };
     } catch {
       return null;
     }

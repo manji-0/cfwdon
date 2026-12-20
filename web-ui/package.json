@@ -15,10 +15,10 @@
   },
   "dependencies": {
     "@tanstack/react-router": "^1.171.0",
-    "arktype": "^3.0.11",
     "neverthrow": "^8.2.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "valibot": "^1.6.0"
   },
   "devDependencies": {
     "@testing-library/dom": "10.4.2",
