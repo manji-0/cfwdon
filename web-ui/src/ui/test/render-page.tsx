@@ -36,6 +36,7 @@ export const TEST_ACCOUNT = {
 
 const unreadMessages: UnreadMessagesContextValue = {
   unreadCount: 0,
+  conversations: [],
   refreshUnreadCount: () => undefined,
   setUnreadCount: () => undefined,
 };

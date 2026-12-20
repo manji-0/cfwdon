@@ -7,6 +7,7 @@ import { Status } from "@/domain/status/status";
 import { fetchHomeTimeline, fetchPublicTimeline } from "@/infrastructure/api/status";
 import { AppShell } from "@/ui/components/AppShell";
 import { ListStatus } from "@/ui/components/ListStatus";
+import { HomeAside } from "@/ui/components/HomeAside";
 import { LoadMoreFooter } from "@/ui/components/LoadMoreFooter";
 import { StatusCard } from "@/ui/components/StatusCard";
 import { useCompose } from "@/ui/context/ComposeContext";
@@ -218,7 +219,7 @@ export const HomePage = () => {
   ]);
 
   return (
-    <AppShell title="ホーム">
+    <AppShell title="ホーム" aside={<HomeAside />}>
       <nav className="timeline-tabs" aria-label="フィード">
         <button
           type="button"
