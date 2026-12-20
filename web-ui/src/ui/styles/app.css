@@ -532,6 +532,7 @@ button {
 }
 
 .status-card {
+  --status-avatar-size: 3rem;
   padding: 1rem;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
@@ -557,6 +558,41 @@ button {
   display: flex;
   gap: 0.75rem;
   margin-bottom: 0.75rem;
+}
+
+/* Avatar in its own column; name, body, media and actions share the column
+   beside it, so the body starts under the name instead of under the avatar. */
+.status-card:has(> .status-card-header) {
+  display: grid;
+  grid-template-columns: var(--status-avatar-size) minmax(0, 1fr);
+  column-gap: 0.75rem;
+  align-items: start;
+}
+
+.status-card:has(> .status-card-header) > * {
+  grid-column: 2;
+}
+
+.status-card:has(> .status-card-header) > .status-card-header {
+  display: contents;
+}
+
+.status-card:has(> .status-card-header) .status-avatar {
+  grid-column: 1;
+  grid-row: span 30;
+  width: var(--status-avatar-size);
+  height: var(--status-avatar-size);
+}
+
+@media (max-width: 480px) {
+  .status-card {
+    --status-avatar-size: 2.5rem;
+  }
+}
+
+.status-card:has(> .status-card-header) .status-card-meta {
+  grid-column: 2;
+  margin-bottom: 0.25rem;
 }
 
 .status-avatar,
@@ -611,6 +647,12 @@ button {
 
 .status-content p {
   margin: 0 0 0.75rem;
+}
+
+/* Grid and flex items keep their children's margins, so the last paragraph's
+   would otherwise add space above the actions. */
+.status-content > :last-child {
+  margin-bottom: 0;
 }
 
 .status-media-grid {
