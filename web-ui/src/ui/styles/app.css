@@ -710,6 +710,28 @@ button {
   text-align: left;
 }
 
+/* A tall photo shown at its own aspect ratio filled the screen, and several
+   stacked one under another. Cap a single image's height and lay two or more
+   out as square tiles; the lightbox still shows each one whole. */
+.status-media-thumb img {
+  max-height: 24rem;
+  object-fit: cover;
+}
+
+.status-media-grid:has(> .status-media-thumb:nth-child(2)) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.status-media-grid:has(> .status-media-thumb:nth-child(2)) .status-media-thumb img {
+  aspect-ratio: 1;
+  height: 100%;
+  max-height: none;
+}
+
+.status-media-grid > .status-media-link {
+  grid-column: 1 / -1;
+}
+
 .status-media-link {
   display: inline-block;
   padding: 0.75rem 1rem;
