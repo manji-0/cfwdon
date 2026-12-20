@@ -3,6 +3,7 @@ import { AppLink } from "@/ui/lib/app-link";
 import { AppRoute } from "@/domain/navigation/route";
 import { Notification } from "@/domain/notification/notification";
 import { Status } from "@/domain/status/status";
+import { IconClose } from "@/ui/components/icons";
 import { LinkPreviewCard } from "@/ui/components/LinkPreviewCard";
 import { StatusContent } from "@/ui/components/StatusContent";
 import { EmojiText } from "@/ui/lib/custom-emoji";
@@ -42,10 +43,12 @@ export const NotificationCard = ({
         {onDismiss ? (
           <button
             type="button"
-            className="app-button app-button-secondary"
+            className="app-icon-button"
             onClick={() => onDismiss(notification.id)}
+            aria-label="通知を閉じる"
+            title="通知を閉じる"
           >
-            閉じる
+            <IconClose width={18} height={18} />
           </button>
         ) : null}
       </header>
