@@ -1075,6 +1075,10 @@ button {
   margin-bottom: 0.75rem;
 }
 
+.notification-card-header:last-child {
+  margin-bottom: 0;
+}
+
 .notification-card .status-avatar {
   width: var(--status-avatar-size);
   height: var(--status-avatar-size);
@@ -1114,6 +1118,16 @@ button {
   color: inherit;
   text-decoration: none;
   cursor: pointer;
+}
+
+/* A boost or favourite only needs enough of your own post to recognise it. */
+.notification-status-preview.is-brief .status-content {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+  color: var(--color-text-muted);
 }
 
 .search-form {

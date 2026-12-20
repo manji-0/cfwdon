@@ -27,6 +27,7 @@ export const NotificationCard = ({
   const body = status ? Status.displayBody(status) : null;
   const card = status ? Status.visibleCard(status) : null;
   const isFollowRequest = notification.kind === "FollowRequest";
+  const brief = Notification.showsBriefStatus(notification);
 
   return (
     <article className="notification-card">
@@ -72,7 +73,7 @@ export const NotificationCard = ({
       ) : null}
       {status && body ? (
         <div
-          className="notification-status-preview"
+          className={`notification-status-preview${brief ? " is-brief" : ""}`}
           role="link"
           tabIndex={0}
           onClick={(event) => {
@@ -98,7 +99,7 @@ export const NotificationCard = ({
             </p>
           ) : null}
           <StatusContent html={body.content} emojis={body.emojis} />
-          {card ? <LinkPreviewCard card={card} /> : null}
+          {card && !brief ? <LinkPreviewCard card={card} /> : null}
         </div>
       ) : null}
     </article>

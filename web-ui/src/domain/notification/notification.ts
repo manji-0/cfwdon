@@ -183,6 +183,30 @@ export const Notification = {
     }
   },
 
+  /**
+   * Whether the notification is about a status the reader already knows (a
+   * boost or favourite of their own post, or a poll they took part in ending),
+   * so a short excerpt identifies it; mentions, posts and quotes bring new
+   * content and show in full.
+   */
+  showsBriefStatus: (notification: Notification): boolean => {
+    switch (notification.kind) {
+      case "Reblog":
+      case "Favourite":
+      case "Poll":
+        return true;
+      case "Mention":
+      case "Posted":
+      case "Update":
+      case "Quote":
+      case "QuotedUpdate":
+      case "Follow":
+      case "FollowRequest":
+      case "Unknown":
+        return false;
+    }
+  },
+
   label: (notification: Notification): string => {
     const name = notification.account.displayName || notification.account.username;
     switch (notification.kind) {

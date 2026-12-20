@@ -53,6 +53,13 @@ describe("Notification", () => {
     expect(Notification.status(notification)).toBe(status);
   });
 
+  it("shows reactions to a known status briefly and new content in full", () => {
+    expect(Notification.showsBriefStatus(Notification.favourite({ ...meta, status }))).toBe(true);
+    expect(Notification.showsBriefStatus(Notification.reblog({ ...meta, status }))).toBe(true);
+    expect(Notification.showsBriefStatus(Notification.mention({ ...meta, status }))).toBe(false);
+    expect(Notification.showsBriefStatus(Notification.quote({ ...meta, status }))).toBe(false);
+  });
+
   it("labels quote notifications", () => {
     const notification = Notification.quote({ ...meta, status });
     expect(Notification.label(notification)).toBe("Alice が引用しました");
