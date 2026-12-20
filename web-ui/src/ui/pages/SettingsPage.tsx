@@ -46,6 +46,30 @@ import { appendUnique } from "@/domain/pagination";
 import { TIMELINE_PAGE_LIMIT } from "@/ui/lib/pagination";
 import { formatExpiry } from "@/ui/lib/time";
 
+const SETTINGS_SECTIONS = [
+  { id: "settings-account", label: "アカウント" },
+  { id: "settings-posting", label: "投稿" },
+  { id: "settings-notifications", label: "通知" },
+  { id: "settings-filters", label: "フィルター" },
+  { id: "settings-domains", label: "ドメイン" },
+  { id: "settings-featured-tags", label: "注目タグ" },
+  { id: "settings-followed-tags", label: "フォロー中のタグ" },
+  { id: "settings-moderation", label: "ミュート・ブロック" },
+  { id: "settings-install", label: "ホーム画面" },
+  { id: "settings-session", label: "セッション" },
+] as const;
+
+/** Languages offered for the posting default; the saved value is kept even if it is not listed. */
+const POSTING_LANGUAGES = ["ja", "en", "zh", "ko", "es", "fr", "de", "pt", "it", "ru"] as const;
+
+const languageName = (code: string): string => {
+  try {
+    return new Intl.DisplayNames(["ja"], { type: "language" }).of(code) ?? code;
+  } catch {
+    return code;
+  }
+};
+
 const POLICY_FIELDS = [
   { key: "forNotFollowing", label: "フォローしていないユーザー" },
   { key: "forNotFollowers", label: "フォロワーではないユーザー" },
@@ -526,9 +550,27 @@ export const SettingsPage = () => {
     window.location.assign(AppRoute.logoutHref);
   };
 
+  const languageOptions: ReadonlyArray<string> =
+    defaultLanguage && !POSTING_LANGUAGES.some((code) => code === defaultLanguage)
+      ? [...POSTING_LANGUAGES, defaultLanguage]
+      : POSTING_LANGUAGES;
+
   return (
     <AppShell title="設定">
       <MeBackLink />
+      <nav className="timeline-tabs app-scroll-row settings-toc" aria-label="設定の項目">
+        {SETTINGS_SECTIONS.map((section) => (
+          <button
+            key={section.id}
+            type="button"
+            onClick={() =>
+              document.getElementById(section.id)?.scrollIntoView({ behavior: "smooth", block: "start" })
+            }
+          >
+            {section.label}
+          </button>
+        ))}
+      </nav>
       {loading ? <div className="app-status">読み込み中…</div> : null}
       {error ? <p className="app-error">{error}</p> : null}
       {sectionMessage ? <p className="app-status">{sectionMessage}</p> : null}
@@ -545,7 +587,7 @@ export const SettingsPage = () => {
 
       {!loading && !error ? (
         <>
-          <section className="app-card settings-section" data-phase={WebUiPhase.settings}>
+          <section id="settings-account" className="app-card settings-section" data-phase={WebUiPhase.settings}>
             <h2>アカウント</h2>
             <div className="settings-form">
               <label className="settings-field">
@@ -581,7 +623,7 @@ export const SettingsPage = () => {
             </div>
           </section>
 
-          <section className="app-card settings-section" data-phase={WebUiPhase.settings}>
+          <section id="settings-posting" className="app-card settings-section" data-phase={WebUiPhase.settings}>
             <h2>投稿の既定値</h2>
             <div className="settings-form">
               <label className="settings-field">
@@ -608,13 +650,19 @@ export const SettingsPage = () => {
                 <span>デフォルトで CW を付ける</span>
               </label>
               <label className="settings-field">
-                <span>言語（ISO 639-1）</span>
-                <input
+                <span>言語</span>
+                <select
                   value={defaultLanguage}
                   onChange={(event) => setDefaultLanguage(event.target.value)}
-                  placeholder="ja"
                   disabled={savingPosting}
-                />
+                >
+                  <option value="">指定しない</option>
+                  {languageOptions.map((code) => (
+                    <option key={code} value={code}>
+                      {languageName(code)}（{code}）
+                    </option>
+                  ))}
+                </select>
               </label>
               <label className="settings-field">
                 <span>引用の許可</span>
@@ -645,7 +693,7 @@ export const SettingsPage = () => {
             </div>
           </section>
 
-          <section className="app-card settings-section" data-phase={WebUiPhase.settings}>
+          <section id="settings-notifications" className="app-card settings-section" data-phase={WebUiPhase.settings}>
             <h2>通知ポリシー</h2>
             <p className="app-muted">変更はすぐに保存されます。</p>
             <div className="settings-form">
@@ -672,7 +720,7 @@ export const SettingsPage = () => {
             </div>
           </section>
 
-          <section className="app-card settings-section" data-phase={WebUiPhase.settings}>
+          <section id="settings-filters" className="app-card settings-section" data-phase={WebUiPhase.settings}>
             <h2>キーワードフィルター</h2>
             <div className="settings-form">
               <label className="settings-field">
@@ -799,7 +847,7 @@ export const SettingsPage = () => {
             )}
           </section>
 
-          <section className="app-card settings-section" data-phase={WebUiPhase.settings}>
+          <section id="settings-domains" className="app-card settings-section" data-phase={WebUiPhase.settings}>
             <h2>ドメインブロック</h2>
             <div className="settings-form">
               <label className="settings-field">
@@ -841,7 +889,7 @@ export const SettingsPage = () => {
             )}
           </section>
 
-          <section className="app-card settings-section" data-phase={WebUiPhase.settings}>
+          <section id="settings-featured-tags" className="app-card settings-section" data-phase={WebUiPhase.settings}>
             <h2>注目タグ</h2>
             <div className="settings-form">
               <label className="settings-field">
@@ -901,7 +949,7 @@ export const SettingsPage = () => {
             )}
           </section>
 
-          <section className="app-card settings-section" data-phase={WebUiPhase.settings}>
+          <section id="settings-followed-tags" className="app-card settings-section" data-phase={WebUiPhase.settings}>
             <h2>フォロー中のハッシュタグ</h2>
             {followedTags.length === 0 ? (
               <p className="app-muted">フォロー中のハッシュタグはありません</p>
@@ -924,7 +972,7 @@ export const SettingsPage = () => {
             )}
           </section>
 
-          <section className="app-card settings-section" data-phase={WebUiPhase.settings}>
+          <section id="settings-moderation" className="app-card settings-section" data-phase={WebUiPhase.settings}>
             <h2>ミュートとブロック</h2>
             <div className="settings-moderation">
               <div>
@@ -978,7 +1026,7 @@ export const SettingsPage = () => {
             </div>
           </section>
 
-          <section className="app-card settings-section" data-phase={WebUiPhase.settings}>
+          <section id="settings-install" className="app-card settings-section" data-phase={WebUiPhase.settings}>
             <h2>ホーム画面</h2>
             {installed ? (
               <p className="app-muted">アプリとして起動しています。</p>
@@ -1003,7 +1051,7 @@ export const SettingsPage = () => {
       ) : null}
 
       {!loading ? (
-        <section className="app-card settings-section" data-phase={WebUiPhase.settings}>
+        <section id="settings-session" className="app-card settings-section" data-phase={WebUiPhase.settings}>
           <h2>セッション</h2>
           {credentials ? (
             <p className="app-muted">

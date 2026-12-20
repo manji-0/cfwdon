@@ -2155,6 +2155,12 @@ fieldset.settings-field {
 }
 
 
+/* Jumping from the table of contents leaves the heading clear of the
+   sticky page header. */
+.settings-section {
+  scroll-margin-top: 5rem;
+}
+
 /* A row of chips or buttons that scrolls sideways instead of wrapping into
    extra rows; the fade at the end hints that more items follow. Kept last so
    it overrides the wrapping of the rows it is added to. */
