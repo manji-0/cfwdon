@@ -656,6 +656,16 @@ button {
   line-height: 1.5;
 }
 
+/* Break Japanese at phrase boundaries and avoid leaving one or two
+   characters alone on the last line. Both fall back to normal wrapping in
+   browsers that lack them. */
+.status-content,
+.profile-note,
+.notification-summary {
+  text-wrap: pretty;
+  word-break: auto-phrase;
+}
+
 .status-content a {
   color: var(--color-accent);
 }
