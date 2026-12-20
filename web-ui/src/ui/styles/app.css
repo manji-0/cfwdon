@@ -1017,6 +1017,7 @@ button {
 }
 
 .notification-card {
+  --status-avatar-size: 3rem;
   padding: 1rem;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
@@ -1025,6 +1026,23 @@ button {
 
 .notification-card-header {
   margin-bottom: 0.75rem;
+}
+
+.notification-card .status-avatar {
+  width: var(--status-avatar-size);
+  height: var(--status-avatar-size);
+}
+
+/* Start the preview and the follow-request buttons at the summary's column,
+   as status cards do. */
+.notification-card > :not(.notification-card-header) {
+  margin-inline-start: calc(var(--status-avatar-size) + 0.75rem);
+}
+
+@media (max-width: 480px) {
+  .notification-card {
+    --status-avatar-size: 2.5rem;
+  }
 }
 
 .notification-actor {
