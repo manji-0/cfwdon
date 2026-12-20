@@ -49,7 +49,12 @@ printf '{"name":"cfwdon-restore-check","compatibility_date":"2026-04-13","d1_dat
 
 cd "$work"
 export CI=1 WRANGLER_SEND_METRICS=false
-wrangler d1 execute cfwdon-restore-check --local --file "$work/restore.sql" > "$work/import.log" 2>&1 \
+# The dump inserts rows before the tables they reference exist, and D1 always
+# enforces foreign keys, so import it in the parent-first order
+# split_d1_export.py writes (tables, then rows, then indexes and triggers).
+python3 "$repo/scripts/split_d1_export.py" "$work/restore.sql" "$work/parts" > /dev/null
+printf '%s\n' "$work"/parts/part*.sql | sort -V | while read -r part; do cat "$part"; done > "$work/ordered.sql"
+wrangler d1 execute cfwdon-restore-check --local --file "$work/ordered.sql" > "$work/import.log" 2>&1 \
   || { cat "$work/import.log" >&2; exit 1; }
 echo "imported into a scratch local database"
 
