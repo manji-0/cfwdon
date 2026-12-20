@@ -1063,6 +1063,18 @@ button {
     font-size: 0.65rem;
   }
 
+  /* Overlap the icon's top-right corner, as the sidebar badge does, instead
+     of taking a row under the label. */
+  .app-bottom-nav a {
+    position: relative;
+  }
+
+  .app-bottom-nav .nav-unread-badge {
+    position: absolute;
+    top: 0.2rem;
+    inset-inline-start: calc(50% + 0.3rem);
+  }
+
   .app-bottom-nav a svg,
   .app-bottom-nav button svg {
     width: 1.35rem;
