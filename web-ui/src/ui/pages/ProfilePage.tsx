@@ -94,6 +94,7 @@ export const ProfilePage = () => {
   const [error, setError] = useState("");
   const [relationship, setRelationship] = useState<Relationship | null>(null);
   const [savingRelationship, setSavingRelationship] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [tab, setTab] = useState<ProfileTab>("posts");
   const [featuredTags, setFeaturedTags] = useState<ReadonlyArray<FeaturedTag>>([]);
   const tabRef = useRef(tab);
@@ -452,7 +453,19 @@ export const ProfilePage = () => {
                   ) : null}
                   <button
                     type="button"
-                    className="app-button app-button-secondary"
+                    className={`app-button app-button-secondary${moreOpen ? " is-active" : ""}`}
+                    aria-expanded={moreOpen}
+                    aria-label="その他の操作"
+                    onClick={() => setMoreOpen((open) => !open)}
+                  >
+                    …
+                  </button>
+                </div>
+              )}
+              {!isSelf && moreOpen ? (
+                <div className="status-menu">
+                  <button
+                    type="button"
                     disabled={savingRelationship || !relationship}
                     onClick={() => void handleMuteToggle()}
                   >
@@ -460,21 +473,16 @@ export const ProfilePage = () => {
                   </button>
                   <button
                     type="button"
-                    className="app-button app-button-secondary"
                     disabled={savingRelationship || !relationship}
                     onClick={() => void handleBlockToggle()}
                   >
                     {relationship?.blocking ? "ブロック解除" : "ブロック"}
                   </button>
-                  <button
-                    type="button"
-                    className="app-button app-button-secondary"
-                    onClick={() => void handleReportProfile()}
-                  >
+                  <button type="button" onClick={() => void handleReportProfile()}>
                     通報
                   </button>
                 </div>
-              )}
+              ) : null}
             </div>
             {profile.note ? (
               <div className="profile-note" dangerouslySetInnerHTML={{ __html: emojifyHtml(profile.note, profile.emojis) }} />
@@ -500,12 +508,12 @@ export const ProfilePage = () => {
               </ul>
             ) : null}
             <p className="profile-stats app-muted">
-              <span>{profile.statusesCount} 投稿</span>
+              <span>{profile.statusesCount.toLocaleString("ja-JP")} 投稿</span>
               <AppLink to={AppRoute.accountFollowing(profile.id)}>
-                {profile.followingCount} フォロー
+                {profile.followingCount.toLocaleString("ja-JP")} フォロー
               </AppLink>
               <AppLink to={AppRoute.accountFollowers(profile.id)}>
-                {profile.followersCount} フォロワー
+                {profile.followersCount.toLocaleString("ja-JP")} フォロワー
               </AppLink>
             </p>
           </div>

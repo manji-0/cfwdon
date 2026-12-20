@@ -905,6 +905,11 @@ button {
   line-height: 1.5;
 }
 
+.profile-note a,
+.profile-field dd a {
+  color: var(--color-accent);
+}
+
 .profile-heading {
   display: grid;
   gap: 0.35rem;
