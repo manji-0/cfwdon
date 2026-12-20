@@ -509,13 +509,23 @@ button {
 /* Who will see the post, shown above the text as a small chip. */
 .composer-visibility {
   justify-self: start;
-  padding: 0.2rem 0.5rem;
+  /* Size to the chosen label, not the longest option, and draw our own chevron beside it. */
+  field-sizing: content;
+  appearance: none;
+  padding: 0.2rem 1.6rem 0.2rem 0.7rem;
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-pill);
-  background: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231185fe' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
+    no-repeat right 0.55rem center / 0.8rem;
   color: var(--color-accent);
   font-size: 0.85rem;
   font-weight: 600;
+  cursor: pointer;
+}
+
+.composer-visibility option {
+  background: var(--color-surface);
+  color: var(--color-text);
 }
 
 .composer-submit {
