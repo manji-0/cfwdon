@@ -1205,7 +1205,7 @@ button {
   color: var(--color-text-muted);
 }
 
-.settings-field input,
+.settings-field input:not([type="checkbox"], [type="radio"]),
 .settings-field select,
 .settings-field textarea {
   width: 100%;
@@ -1218,8 +1218,17 @@ button {
 }
 
 .settings-field-inline {
+  display: inline-grid;
   grid-template-columns: auto 1fr;
+  gap: 0.4rem;
   align-items: center;
+}
+
+fieldset.settings-field {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 
 .settings-context-list {
