@@ -1952,9 +1952,31 @@ fieldset.settings-field {
 }
 
 .notification-toolbar {
-  display: grid;
+  display: flex;
+  align-items: center;
   gap: 0.75rem;
   margin-bottom: 0.75rem;
+}
+
+/* Ten filters do not fit one line, so scroll them sideways instead of
+   wrapping into two or three rows; the fade hints at the rest. */
+.notification-toolbar .timeline-tabs {
+  flex: 1;
+  min-width: 0;
+  flex-wrap: nowrap;
+  margin: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  mask-image: linear-gradient(to right, #000 calc(100% - 1.5rem), transparent);
+}
+
+.notification-toolbar .timeline-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.notification-toolbar .timeline-tabs button {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .notification-card-header {
