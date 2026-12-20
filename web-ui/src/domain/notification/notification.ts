@@ -207,31 +207,62 @@ export const Notification = {
     }
   },
 
-  label: (notification: Notification): string => {
-    const name = notification.account.displayName || notification.account.username;
+  /** A short name for the kind of notification: "いいね". */
+  kindLabel: (notification: Notification): string => {
     switch (notification.kind) {
       case "Mention":
-        return `${name} が返信しました`;
+        return "返信";
       case "Posted":
-        return `${name} が投稿しました`;
+        return "投稿";
       case "Reblog":
-        return `${name} がブーストしました`;
+        return "ブースト";
       case "Follow":
-        return `${name} がフォローしました`;
+        return "フォロー";
       case "FollowRequest":
-        return `${name} がフォローリクエストを送りました`;
+        return "フォローリクエスト";
       case "Favourite":
-        return `${name} がいいねしました`;
+        return "いいね";
       case "Poll":
-        return `${name} の投票が終了しました`;
+        return "投票終了";
       case "Update":
-        return `${name} が投稿を編集しました`;
+        return "編集";
       case "Quote":
-        return `${name} が引用しました`;
+        return "引用";
       case "QuotedUpdate":
-        return `${name} が引用元を編集しました`;
+        return "引用元の編集";
       case "Unknown":
-        return `${name} から通知`;
+        return "通知";
     }
   },
+
+  /** What the account did, without its name: "が返信しました". */
+  action: (notification: Notification): string => {
+    switch (notification.kind) {
+      case "Mention":
+        return "が返信しました";
+      case "Posted":
+        return "が投稿しました";
+      case "Reblog":
+        return "がブーストしました";
+      case "Follow":
+        return "がフォローしました";
+      case "FollowRequest":
+        return "がフォローリクエストを送りました";
+      case "Favourite":
+        return "がいいねしました";
+      case "Poll":
+        return "の投票が終了しました";
+      case "Update":
+        return "が投稿を編集しました";
+      case "Quote":
+        return "が引用しました";
+      case "QuotedUpdate":
+        return "が引用元を編集しました";
+      case "Unknown":
+        return "から通知";
+    }
+  },
+
+  label: (notification: Notification): string =>
+    `${notification.account.displayName || notification.account.username} ${Notification.action(notification)}`,
 } as const;

@@ -229,6 +229,7 @@ button {
 
 .aside-conversation-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
 }
 
@@ -239,7 +240,13 @@ button {
   justify-content: space-between;
 }
 
+.aside-notification-kind-label {
+  color: var(--color-text);
+}
+
 .aside-conversation-title {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   font-size: 0.92rem;
   font-weight: 600;
@@ -261,6 +268,54 @@ button {
 
 .aside-conversation.is-unread .aside-conversation-preview {
   color: var(--color-text);
+}
+
+.aside-count {
+  display: inline-block;
+  min-width: 1.25rem;
+  margin-inline-start: 0.4rem;
+  padding: 0 0.35rem;
+  border-radius: var(--radius-pill);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  font-size: 0.72rem;
+  line-height: 1.25rem;
+  text-align: center;
+  vertical-align: 0.15em;
+}
+
+.aside-notification-avatar {
+  position: relative;
+  display: block;
+}
+
+/* Small badge on the avatar telling what kind of notification it is. */
+.aside-notification-kind {
+  position: absolute;
+  right: -0.2rem;
+  bottom: -0.2rem;
+  display: grid;
+  place-items: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  border: 2px solid var(--color-surface);
+  border-radius: 50%;
+  background: var(--color-accent);
+  color: #fff;
+}
+
+.aside-notification-kind svg {
+  width: 0.7rem;
+  height: 0.7rem;
+}
+
+.aside-notification-kind.is-favourite {
+  background: #e0245e;
+}
+
+.aside-notification-kind.is-reblog,
+.aside-notification-kind.is-quote {
+  background: #17bf63;
 }
 
 .aside-unread-dot {

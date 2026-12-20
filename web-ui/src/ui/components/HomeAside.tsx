@@ -1,10 +1,24 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { AccountProfile } from "@/domain/account/account";
 import { Conversation } from "@/domain/conversations/conversation";
 import { conversationTitle } from "@/domain/conversations/participants";
 import { AppRoute } from "@/domain/navigation/route";
+import { Notification } from "@/domain/notification/notification";
 import { Status } from "@/domain/status/status";
 import { fetchAccountProfile } from "@/infrastructure/api/account";
+import { fetchNotifications } from "@/infrastructure/api/notification";
+import { StreamingUser } from "@/infrastructure/streaming/mastodon-stream";
+import {
+  IconBoost,
+  IconBell,
+  IconHeart,
+  IconPen,
+  IconPoll,
+  IconReply,
+  IconUser,
+} from "@/ui/components/icons";
+import { useUnreadNotifications } from "@/ui/context/UnreadNotificationsContext";
+import { useForegroundCatchUp } from "@/ui/hooks/useForegroundCatchUp";
 import { useSession } from "@/ui/context/SessionContext";
 import { useUnreadMessages } from "@/ui/context/UnreadMessagesContext";
 import { useViewCache } from "@/ui/context/ViewCacheContext";
@@ -14,11 +28,13 @@ import { htmlToPlainText } from "@/ui/lib/plain-text";
 import { formatRelativeTime } from "@/ui/lib/time";
 
 const RECENT_CONVERSATIONS = 5;
+const RECENT_NOTIFICATIONS = 5;
 
 /** Right-hand column on wide screens: the signed-in account and recent direct messages. */
 export const HomeAside = () => (
   <aside className="app-aside" aria-label="サイドバー">
     <ProfileSummary />
+    <RecentNotifications />
     <RecentConversations />
   </aside>
 );
@@ -142,6 +158,120 @@ const RecentConversations = () => {
                     <span className="app-muted aside-conversation-preview">
                       {unread ? <span className="aside-unread-dot" aria-label="未読" /> : null}
                       {preview || "最新の投稿がありません"}
+                    </span>
+                  </span>
+                </AppLink>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+};
+
+const NOTIFICATION_ICON: Readonly<Record<Notification["kind"], () => ReactNode>> = {
+  Mention: () => <IconReply />,
+  Posted: () => <IconPen />,
+  Reblog: () => <IconBoost />,
+  Favourite: () => <IconHeart filled />,
+  Poll: () => <IconPoll />,
+  Update: () => <IconPen />,
+  Follow: () => <IconUser />,
+  FollowRequest: () => <IconUser />,
+  Quote: () => <IconBoost />,
+  QuotedUpdate: () => <IconPen />,
+  Unknown: () => <IconBell />,
+};
+
+/** The latest notifications, kept current by the user stream. */
+const useRecentNotifications = (): ReadonlyArray<Notification> => {
+  const [items, setItems] = useState<ReadonlyArray<Notification>>([]);
+
+  const refresh = useCallback(() => {
+    void fetchNotifications({ limit: RECENT_NOTIFICATIONS }).then((result) => {
+      if (result.isOk()) {
+        setItems(result.value.slice(0, RECENT_NOTIFICATIONS));
+      }
+    });
+  }, []);
+
+  useEffect(refresh, [refresh]);
+  useForegroundCatchUp(refresh);
+
+  useEffect(() => {
+    const subscription = StreamingUser.subscribe((event) => {
+      if (event.kind === "Notification") {
+        setItems((current) =>
+          [event.notification, ...current.filter((item) => item.id !== event.notification.id)].slice(
+            0,
+            RECENT_NOTIFICATIONS,
+          ),
+        );
+      } else if (event.kind === "NotificationsMerged") {
+        refresh();
+      }
+    });
+    return () => subscription.close();
+  }, [refresh]);
+
+  return items;
+};
+
+const RecentNotifications = () => {
+  const items = useRecentNotifications();
+  const { unreadCount } = useUnreadNotifications();
+
+  return (
+    <section className="aside-card" aria-labelledby="aside-notifications-title">
+      <header className="aside-card-header">
+        <h2 id="aside-notifications-title">
+          通知
+          {unreadCount > 0 ? (
+            <span className="aside-count" aria-label={`未読 ${unreadCount} 件`}>
+              {unreadCount}
+            </span>
+          ) : null}
+        </h2>
+        <AppLink to={AppRoute.notifications()} className="aside-more">
+          すべて見る
+        </AppLink>
+      </header>
+      {items.length === 0 ? (
+        <p className="app-muted aside-empty">通知はまだありません。</p>
+      ) : (
+        <ul className="aside-conversations">
+          {items.map((notification) => {
+            const status = Notification.status(notification);
+            const body = status ? Status.displayBody(status) : null;
+            const preview = body ? body.spoilerText || htmlToPlainText(body.content) : "";
+            return (
+              <li key={notification.id}>
+                <AppLink
+                  to={body ? AppRoute.status(body.id) : AppRoute.account(notification.account.id)}
+                  className="aside-conversation"
+                >
+                  <span className="aside-notification-avatar">
+                    <img className="aside-conversation-avatar" src={notification.account.avatar} alt="" loading="lazy" />
+                    <span className={`aside-notification-kind is-${notification.kind.toLowerCase()}`}>
+                      {NOTIFICATION_ICON[notification.kind]()}
+                    </span>
+                  </span>
+                  <span className="aside-conversation-body">
+                    <span className="aside-conversation-top">
+                      <span className="aside-conversation-title">
+                        <EmojiText
+                          text={notification.account.displayName || notification.account.username}
+                          emojis={notification.account.emojis}
+                        />
+                      </span>
+                      <span className="app-muted aside-conversation-time">
+                        {formatRelativeTime(notification.createdAt)}
+                      </span>
+                    </span>
+                    <span className="app-muted aside-conversation-preview">
+                      <span className="aside-notification-kind-label">{Notification.kindLabel(notification)}</span>
+                      {preview ? ` · ${preview}` : ""}
                     </span>
                   </span>
                 </AppLink>
