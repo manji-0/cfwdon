@@ -14,6 +14,7 @@ import { ComposerMediaPicker } from "@/ui/components/ComposerMediaPicker";
 import { ComposerMedia, type ComposerMediaItem } from "@/ui/composer/draft-media";
 import { useSession } from "@/ui/context/SessionContext";
 import { isSubmitShortcut, modKeyLabel } from "@/ui/lib/keyboard";
+import { htmlToPlainText } from "@/ui/lib/plain-text";
 
 const VISIBILITY_OPTIONS: ReadonlyArray<Visibility> = [
   VisibilityModel.public(),
@@ -321,7 +322,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           {quotedPreview ? (
             <div className="composer-quote-preview">
               <p className="app-muted">引用: @{quotedPreview.account.acct}</p>
-              <p>{quotedPreview.spoilerText || quotedPreview.content.replace(/<[^>]+>/g, "")}</p>
+              <p>{quotedPreview.spoilerText || htmlToPlainText(quotedPreview.content)}</p>
             </div>
           ) : null}
           <textarea

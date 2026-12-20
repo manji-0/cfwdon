@@ -17,6 +17,7 @@ import { useUnreadMessages } from "@/ui/context/UnreadMessagesContext";
 import { usePagePrefetch } from "@/ui/hooks/usePagePrefetch";
 import { TIMELINE_PAGE_LIMIT, pageHasMore } from "@/ui/lib/pagination";
 import { formatRelativeTime } from "@/ui/lib/time";
+import { htmlToPlainText } from "@/ui/lib/plain-text";
 
 export const MessagesPage = () => {
   const navigate = useAppNavigate();
@@ -139,7 +140,7 @@ export const MessagesPage = () => {
         {conversations.map((conversation) => {
           const lastStatus = conversation.lastStatus;
           const preview = lastStatus
-            ? Status.displayBody(lastStatus).content.replace(/<[^>]+>/g, "")
+            ? htmlToPlainText(Status.displayBody(lastStatus).content)
             : "";
           return (
             <button
