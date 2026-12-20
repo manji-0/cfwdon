@@ -16,6 +16,25 @@
     <link rel="icon" type="image/svg+xml" href="/app/icons/icon.svg" />
     <link rel="icon" type="image/png" sizes="192x192" href="/app/icons/icon-192.png" />
     <title>cfwdon</title>
+    <script>
+      // Start the first API requests while the app bundle downloads; the app's
+      // fetch layer picks them up (src/infrastructure/http/early-fetch.ts).
+      (function () {
+        var get = function (path) {
+          var response = fetch(path, {
+            credentials: "same-origin",
+            headers: { Accept: "application/json" },
+          });
+          response.catch(function () {});
+          return response;
+        };
+        var early = { "/api/cfwdon/web/session": get("/api/cfwdon/web/session") };
+        if (location.pathname === "/app" || location.pathname === "/app/") {
+          early["/api/v1/timelines/home?limit=20"] = get("/api/v1/timelines/home?limit=20");
+        }
+        window.__cfwdonEarlyFetches = early;
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

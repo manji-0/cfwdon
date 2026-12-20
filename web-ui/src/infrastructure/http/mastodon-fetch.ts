@@ -1,6 +1,7 @@
 import { errAsync, okAsync, ResultAsync } from "neverthrow";
 import { HttpError, type MastodonFetchError } from "@/domain/errors/http-error";
 import type { Page, PageQuery } from "@/domain/pagination";
+import { takeEarlyFetch } from "@/infrastructure/http/early-fetch";
 import { parseMastodon, type ArkParser } from "@/infrastructure/mastodon/parse";
 
 type JsonResult<T> = ResultAsync<T, MastodonFetchError>;
@@ -42,11 +43,16 @@ export const nextMaxIdFromLinkHeader = (header: string | null): string | null =>
   return null;
 };
 
+const isPlainGet = (init: RequestInit): boolean =>
+  (init.method === undefined || init.method === "GET") &&
+  init.body === undefined &&
+  init.headers === undefined;
+
 const fetchOkResponse = (
   path: string,
   init: RequestInit = {},
-): ResultAsync<Response, MastodonFetchError> =>
-  ResultAsync.fromPromise(
+): ResultAsync<Response, MastodonFetchError> => {
+  const request = () =>
     fetch(path, {
       ...init,
       credentials: "same-origin",
@@ -54,7 +60,10 @@ const fetchOkResponse = (
         Accept: "application/json",
         ...(init.headers ?? {}),
       },
-    }),
+    });
+  const early = isPlainGet(init) ? takeEarlyFetch(path) : null;
+  return ResultAsync.fromPromise(
+    early ? early.catch(request) : request(),
     HttpError.fromUnknown,
   ).andThen((response): ResultAsync<Response, MastodonFetchError> => {
     if (!response.ok) {
@@ -65,6 +74,7 @@ const fetchOkResponse = (
     }
     return okAsync(response);
   });
+};
 
 export const mastodonFetchJson = (
   path: string,
