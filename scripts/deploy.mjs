@@ -7,11 +7,9 @@
 //   node scripts/deploy.mjs --dry-run  # build and check only; no D1, no upload
 import { spawnSync } from "node:child_process";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { cfBin as cf, instanceDatabase, repoRoot } from "./lib/cloudflare_config.mjs";
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dryRun = process.argv.slice(2).includes("--dry-run");
-const cf = path.join(repoRoot, "node_modules", ".bin", "cf");
 
 const run = (command, args, cwd = repoRoot) => {
   process.stderr.write(`cfwdon deploy: ${command} ${args.join(" ")}\n`);
@@ -21,14 +19,9 @@ const run = (command, args, cwd = repoRoot) => {
   }
 };
 
-const productionDatabaseId = async () => {
-  const { default: config } = await import(path.join(repoRoot, "cloudflare.config.ts"));
-  const database = config.worker.env.DB;
-  if (database?.type !== "d1" || !database.id) {
-    throw new Error("cloudflare.config.ts has no D1 `DB` binding with an id");
-  }
-  return database.id;
-};
+// Resolve the database first so a dry run (CI) also catches a config shape
+// this script cannot read, before any build.
+const database = await instanceDatabase();
 
 run("npm", ["ci", "--no-audit", "--no-fund"]);
 run("pnpm", ["install", "--frozen-lockfile"], path.join(repoRoot, "web-ui"));
@@ -40,6 +33,6 @@ if (dryRun) {
   run(cf, ["deploy", "--dry-run"]);
 } else {
   // Migrations go first: the new Worker may read columns they add.
-  run(cf, ["d1", "migrations", "apply", await productionDatabaseId()]);
+  run(cf, ["d1", "migrations", "apply", database.id]);
   run(cf, ["deploy"]);
 }
