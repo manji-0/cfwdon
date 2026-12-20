@@ -11,6 +11,14 @@ import type { StatusTranslation } from "@/domain/status/translation";
 import { mastodonErrorMessage } from "@/application/mastodon-error";
 import { addListAccounts, fetchLists } from "@/infrastructure/api/lists";
 import { translateStatus } from "@/infrastructure/api/status";
+import {
+  IconBookmark,
+  IconBoost,
+  IconHeart,
+  IconMore,
+  IconReply,
+  IconThread,
+} from "@/ui/components/icons";
 import { LinkPreviewCard } from "@/ui/components/LinkPreviewCard";
 import { MediaLightbox } from "@/ui/components/MediaLightbox";
 import { PollCard } from "@/ui/components/PollCard";
@@ -178,7 +186,7 @@ export const StatusCard = ({
     >
       {boostedBy ? (
         <p className="status-boost">
-          <span aria-hidden="true">↻</span>{" "}
+          <IconBoost className="status-boost-icon" width={14} height={14} />{" "}
           {boostedBy.displayName ? (
             <EmojiText text={boostedBy.displayName} emojis={boostedBy.emojis} />
           ) : (
@@ -288,7 +296,7 @@ export const StatusCard = ({
       <footer className="status-actions">
         <span className="status-action-group">
           <button type="button" className="status-action" onClick={() => onReply?.(body)} aria-label="返信">
-            ↩
+            <IconReply width={18} height={18} />
           </button>
           {body.repliesCount > 0 ? (
             <AppLink className="status-action-count" to={AppRoute.status(body.id)}>
@@ -304,7 +312,7 @@ export const StatusCard = ({
             aria-label="ブースト"
             aria-pressed={body.reblogged}
           >
-            ↻
+            <IconBoost width={18} height={18} />
           </button>
           {body.reblogsCount > 0 ? (
             <AppLink className="status-action-count" to={AppRoute.statusRebloggedBy(body.id)}>
@@ -320,7 +328,7 @@ export const StatusCard = ({
             aria-label="いいね"
             aria-pressed={body.favourited}
           >
-            ♥
+            <IconHeart width={18} height={18} filled={body.favourited} />
           </button>
           {body.favouritesCount > 0 ? (
             <AppLink className="status-action-count" to={AppRoute.statusFavouritedBy(body.id)}>
@@ -336,11 +344,11 @@ export const StatusCard = ({
             aria-label="ブックマーク"
             aria-pressed={body.bookmarked}
           >
-            {body.bookmarked ? "★" : "☆"}
+            <IconBookmark width={18} height={18} filled={body.bookmarked} />
           </button>
         ) : null}
         <AppLink className="status-action" to={AppRoute.status(body.id)} aria-label="スレッドを開く">
-          ⧉
+          <IconThread width={18} height={18} />
         </AppLink>
         <button
           type="button"
@@ -349,7 +357,7 @@ export const StatusCard = ({
           aria-expanded={menuOpen}
           onClick={() => setMenuOpen((current) => !current)}
         >
-          …
+          <IconMore width={18} height={18} />
         </button>
       </footer>
       {menuOpen ? (

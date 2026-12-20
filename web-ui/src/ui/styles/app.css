@@ -840,6 +840,10 @@ button {
   color: var(--color-accent);
 }
 
+.status-boost-icon {
+  vertical-align: -0.15em;
+}
+
 .thread-back {
   margin: 0 0 1rem;
 }
