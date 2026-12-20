@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useCanGoBack, useRouter } from "@tanstack/react-router";
 import { useAppNavigate } from "@/ui/hooks/useAppNavigate";
 import { useAppParams } from "@/ui/hooks/useAppParams";
 import { AppLink } from "@/ui/lib/app-link";
@@ -102,21 +103,23 @@ export const ThreadPage = () => {
     setDescendants((current) => [...current, result.value]);
   };
 
+  const router = useRouter();
+  const canGoBack = useCanGoBack();
   const focusBody = focus ? Status.displayBody(focus) : null;
   const isDirectThread = focusBody?.visibility.kind === "Direct";
 
   return (
     <AppShell title={isDirectThread ? "ダイレクトメッセージ" : "スレッド"}>
       <p className="thread-back">
-        <AppLink
-          to={
-            isDirectThread
-              ? AppRoute.messages()
-              : AppRoute.home()
-          }
-        >
-          ← {isDirectThread ? "メッセージに戻る" : "ホームに戻る"}
-        </AppLink>
+        {canGoBack ? (
+          <button type="button" onClick={() => router.history.back()}>
+            ← 戻る
+          </button>
+        ) : (
+          <AppLink to={isDirectThread ? AppRoute.messages() : AppRoute.home()}>
+            ← {isDirectThread ? "メッセージに戻る" : "ホームに戻る"}
+          </AppLink>
+        )}
       </p>
       {error ? <p className="app-error">{error}</p> : null}
       {loading ? <div className="app-status">読み込み中…</div> : null}
@@ -132,7 +135,7 @@ export const ThreadPage = () => {
             {ancestors.map((status) => (
               <StatusCard key={status.id} status={status} compact {...actions} />
             ))}
-            <StatusCard status={focus} {...actions} />
+            <StatusCard status={focus} detailed {...actions} />
             {descendants.map((status) => (
               <StatusCard key={status.id} status={status} {...actions} />
             ))}

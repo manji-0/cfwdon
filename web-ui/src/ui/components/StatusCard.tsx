@@ -6,6 +6,7 @@ import { MediaAttachment } from "@/domain/media/attachment";
 import { AppRoute } from "@/domain/navigation/route";
 import { StatusQuote } from "@/domain/status/quote";
 import { Status } from "@/domain/status/status";
+import { Visibility } from "@/domain/status/visibility";
 import type { StatusTranslation } from "@/domain/status/translation";
 import { mastodonErrorMessage } from "@/application/mastodon-error";
 import { addListAccounts, fetchLists } from "@/infrastructure/api/lists";
@@ -17,11 +18,13 @@ import { StatusContent } from "@/ui/components/StatusContent";
 import { EmojiText } from "@/ui/lib/custom-emoji";
 import { useConfirm } from "@/ui/context/ConfirmContext";
 import type { StatusActionHandlers } from "@/ui/components/useStatusActions";
-import { formatRelativeTime } from "@/ui/lib/time";
+import { formatDateTime, formatRelativeTime } from "@/ui/lib/time";
 
 type StatusCardProps = Readonly<{
   status: Status;
   compact?: boolean;
+  /** The focused status of a thread: full date, visibility and larger text. */
+  detailed?: boolean;
 }> &
   Partial<StatusActionHandlers>;
 
@@ -72,6 +75,7 @@ export const StatusCard = ({
   onHistory,
   onMuteConversation,
   compact = false,
+  detailed = false,
 }: StatusCardProps) => {
   const body = Status.displayBody(status);
   const boostedBy = Status.boostedBy(status);
@@ -169,7 +173,7 @@ export const StatusCard = ({
 
   return (
     <article
-      className={`status-card${compact ? " status-card-compact" : ""}`}
+      className={`status-card${compact ? " status-card-compact" : ""}${detailed ? " is-detailed" : ""}`}
       data-status-id={body.id}
     >
       {boostedBy ? (
@@ -273,6 +277,13 @@ export const StatusCard = ({
             </AppLink>
           ) : null}
         </>
+      ) : null}
+      {detailed ? (
+        <p className="status-detail-meta">
+          <time dateTime={body.createdAt}>{formatDateTime(body.createdAt)}</time>
+          <span> · {Visibility.label(body.visibility)}</span>
+          {body.editedAt ? <span> · {formatDateTime(body.editedAt)} に編集</span> : null}
+        </p>
       ) : null}
       <footer className="status-actions">
         <span className="status-action-group">

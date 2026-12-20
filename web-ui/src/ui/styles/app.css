@@ -844,6 +844,26 @@ button {
   margin: 0 0 1rem;
 }
 
+.thread-back button {
+  padding: 0;
+  color: inherit;
+}
+
+.status-card.is-detailed .status-content {
+  font-size: 1.0625rem;
+}
+
+/* The detail line below the body gives the exact time and edit date. */
+.status-card.is-detailed .status-card-meta .status-time {
+  display: none;
+}
+
+.status-detail-meta {
+  margin: 0.75rem 0 0;
+  color: var(--color-text-muted);
+  font-size: 0.9rem;
+}
+
 .profile-header {
   overflow: hidden;
   margin-bottom: 1rem;
