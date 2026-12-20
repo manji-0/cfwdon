@@ -48,6 +48,14 @@ textarea:focus-visible {
   outline: none;
 }
 
+/* Form controls default to the browser's font (monospace for textarea); use the app's. */
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
 button {
   font: inherit;
   color: inherit;
@@ -455,7 +463,9 @@ button {
 }
 
 .composer-visibility select,
-.composer-spoiler {
+.composer-spoiler,
+.composer-poll input,
+.composer-poll select {
   padding: 0.45rem 0.65rem;
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-md);
