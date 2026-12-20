@@ -647,6 +647,7 @@ export const SettingsPage = () => {
 
           <section className="app-card settings-section" data-phase={WebUiPhase.settings}>
             <h2>通知ポリシー</h2>
+            <p className="app-muted">変更はすぐに保存されます。</p>
             <div className="settings-form">
               {notificationPolicy
                 ? POLICY_FIELDS.map(({ key, label }) => (

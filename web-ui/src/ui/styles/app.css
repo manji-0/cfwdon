@@ -1244,6 +1244,11 @@ fieldset.settings-field {
   gap: 0.4rem;
 }
 
+/* Submit buttons sit at the end of the form, as in the other sections. */
+.settings-filter-form-actions {
+  justify-content: flex-end;
+}
+
 .settings-field legend {
   margin-bottom: 0.35rem;
   color: var(--color-text-muted);
