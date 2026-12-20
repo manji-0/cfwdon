@@ -528,7 +528,7 @@ button {
 
 .timeline {
   display: grid;
-  gap: 0.75rem;
+  gap: 0.5rem;
 }
 
 .timeline-footer {
@@ -548,7 +548,7 @@ button {
 
 .status-card {
   --status-avatar-size: 3rem;
-  padding: 1rem;
+  padding: 0.75rem 1rem;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
@@ -798,7 +798,10 @@ button {
   display: flex;
   flex-wrap: wrap;
   gap: 0.25rem;
-  margin-top: 0.5rem;
+  margin-top: 0.25rem;
+  /* The 44px touch targets overlap the card's bottom padding, so the row
+     looks as tall as its icons without shrinking what a finger can hit. */
+  margin-bottom: -0.5rem;
   margin-inline-start: calc((var(--touch-target) - 1.2em) / -2);
   align-items: center;
 }
