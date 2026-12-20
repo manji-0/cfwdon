@@ -1,16 +1,31 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { mastodonErrorMessage } from "@/application/mastodon-error";
 import type { CustomEmoji } from "@/domain/emoji/custom-emoji";
 import { PollDraft } from "@/domain/status/poll";
 import type { QuotedStatusPreview } from "@/domain/status/quote";
-import { StatusCharacters } from "@/domain/status/character-limit";
+import { STATUS_MAX_CHARACTERS, StatusCharacters } from "@/domain/status/character-limit";
 import { ScheduledAt } from "@/domain/status/scheduled";
 import type { Visibility } from "@/domain/status/visibility";
 import { Visibility as VisibilityModel } from "@/domain/status/visibility";
 import { fetchCustomEmojis } from "@/infrastructure/api/emojis";
 import { fetchAccountPreferences } from "@/infrastructure/api/settings";
 import { updateMediaDescription, uploadMedia } from "@/infrastructure/api/media";
-import { ComposerMediaPicker } from "@/ui/components/ComposerMediaPicker";
+import { ComposerMediaButton, ComposerMediaList } from "@/ui/components/ComposerMediaPicker";
+import {
+  IconClock,
+  IconClose,
+  IconPoll,
+  IconSmile,
+  IconWarning,
+} from "@/ui/components/icons";
 import { ComposerMedia, type ComposerMediaItem } from "@/ui/composer/draft-media";
 import { useSession } from "@/ui/context/SessionContext";
 import { isSubmitShortcut, modKeyLabel } from "@/ui/lib/keyboard";
@@ -58,7 +73,6 @@ type ComposerProps = Readonly<{
   allowPoll?: boolean;
   allowSchedule?: boolean;
   disabled?: boolean;
-  onCancel?: () => void;
   onSubmit: (input: ComposerSubmitInput) => Promise<void>;
 }>;
 
@@ -83,7 +97,6 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     allowPoll = true,
     allowSchedule = false,
     disabled = false,
-    onCancel,
     onSubmit,
   },
   ref,
@@ -107,6 +120,16 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [emojiOpen, setEmojiOpen] = useState(false);
   const mediaAttachmentsRef = useRef(mediaAttachments);
   mediaAttachmentsRef.current = mediaAttachments;
+
+  // Grow the text field with its content instead of scrolling inside a small box.
+  useLayoutEffect(() => {
+    const textarea = textareaRef.current;
+    if (!textarea) {
+      return;
+    }
+    textarea.style.height = "auto";
+    textarea.style.height = `${textarea.scrollHeight + 2}px`;
+  }, [text]);
 
   useImperativeHandle(
     ref,
@@ -308,15 +331,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     }
   };
 
+  const busy = disabled || submitting;
+  const submitText = submitting ? "送信中…" : scheduleEnabled ? "予約する" : submitLabel;
+
   return (
     <section className="app-composer" aria-label="新規投稿">
       <div className="composer-main">
         {account ? (
-          <img
-            className="status-avatar composer-avatar"
-            src={account.avatar}
-            alt=""
-          />
+          <img className="status-avatar composer-avatar" src={account.avatar} alt="" />
         ) : null}
         <div className="composer-fields">
           {quotedPreview ? (
@@ -325,24 +347,50 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               <p>{quotedPreview.spoilerText || htmlToPlainText(quotedPreview.content)}</p>
             </div>
           ) : null}
+          {lockVisibility ? null : (
+            <select
+              className="composer-visibility"
+              aria-label="公開範囲"
+              value={VisibilityModel.toApi(visibility)}
+              onChange={(event) => setVisibility(VisibilityModel.fromApi(event.target.value))}
+              disabled={busy}
+            >
+              {VISIBILITY_OPTIONS.map((option) => (
+                <option key={option.kind} value={VisibilityModel.toApi(option)}>
+                  {VisibilityModel.label(option)}
+                </option>
+              ))}
+            </select>
+          )}
+          {showCw ? (
+            <input
+              className="composer-spoiler"
+              aria-label="コンテンツ警告"
+              value={spoilerText}
+              onChange={(event) => setSpoilerText(event.target.value)}
+              placeholder="コンテンツ警告（本文は折りたたまれます）"
+              disabled={busy}
+            />
+          ) : null}
           <textarea
             ref={textareaRef}
+            className="composer-text"
             value={text}
             onChange={(event) => setText(event.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={placeholder}
-            disabled={disabled || submitting}
+            aria-label={placeholder}
+            disabled={busy}
           />
-          <ComposerMediaPicker
+          <ComposerMediaList
             attachments={mediaAttachments}
-            disabled={disabled || submitting || pollEnabled}
-            onSelectFiles={handleSelectFiles}
+            disabled={busy}
             onRemove={handleRemoveMedia}
             onDescriptionChange={handleDescriptionChange}
             onDescriptionBlur={handleDescriptionBlur}
           />
           {pollEnabled ? (
-            <div className="composer-poll">
+            <div className="composer-panel composer-poll">
               {poll.options.map((option, index) => (
                 <div key={index} className="composer-poll-option">
                   <input
@@ -351,191 +399,211 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                       setPoll((current) => PollDraft.setOption(current, index, event.target.value))
                     }
                     placeholder={`選択肢 ${index + 1}`}
-                    disabled={disabled || submitting}
+                    aria-label={`選択肢 ${index + 1}`}
+                    disabled={busy}
                   />
                   {poll.options.length > PollDraft.minOptions ? (
                     <button
                       type="button"
-                      className="app-button app-button-secondary"
+                      className="composer-tool"
+                      aria-label={`選択肢 ${index + 1} を削除`}
                       onClick={() => setPoll((current) => PollDraft.removeOption(current, index))}
-                      disabled={disabled || submitting}
+                      disabled={busy}
                     >
-                      削除
+                      <IconClose />
                     </button>
                   ) : null}
                 </div>
               ))}
-              {poll.options.length < PollDraft.maxOptions ? (
-                <button
-                  type="button"
-                  className="app-button app-button-secondary"
-                  onClick={() => setPoll((current) => PollDraft.addOption(current))}
-                  disabled={disabled || submitting}
-                >
-                  選択肢を追加
-                </button>
-              ) : null}
-              <label className="composer-poll-meta">
-                <span className="app-muted">期限</span>
+              <div className="composer-poll-meta">
+                {poll.options.length < PollDraft.maxOptions ? (
+                  <button
+                    type="button"
+                    className="composer-link-button"
+                    onClick={() => setPoll((current) => PollDraft.addOption(current))}
+                    disabled={busy}
+                  >
+                    ＋ 選択肢を追加
+                  </button>
+                ) : null}
                 <select
+                  aria-label="期限"
                   value={poll.expiresIn}
                   onChange={(event) =>
                     setPoll((current) => ({ ...current, expiresIn: Number(event.target.value) }))
                   }
-                  disabled={disabled || submitting}
+                  disabled={busy}
                 >
                   {POLL_EXPIRES.map((option) => (
                     <option key={option.value} value={option.value}>
-                      {option.label}
+                      期限 {option.label}
                     </option>
                   ))}
                 </select>
-              </label>
-              <label className="composer-cw">
-                <input
-                  type="checkbox"
-                  checked={poll.multiple}
-                  onChange={(event) =>
-                    setPoll((current) => ({ ...current, multiple: event.target.checked }))
-                  }
-                  disabled={disabled || submitting}
-                />
-                複数選択可
-              </label>
-            </div>
-          ) : null}
-          {emojiOpen && emojis.length > 0 ? (
-            <div className="composer-emoji-picker" role="listbox" aria-label="カスタム絵文字">
-              {emojis.map((emoji) => (
-                <button
-                  key={emoji.shortcode}
-                  type="button"
-                  title={`:${emoji.shortcode}:`}
-                  onClick={() => insertEmoji(emoji.shortcode)}
-                >
-                  <img src={emoji.url} alt={emoji.shortcode} />
-                </button>
-              ))}
-            </div>
-          ) : null}
-          <div className="composer-toolbar">
-            {lockVisibility ? null : (
-              <label className="composer-visibility">
-                <span className="app-muted">公開範囲</span>
-                <select
-                  value={VisibilityModel.toApi(visibility)}
-                  onChange={(event) => setVisibility(VisibilityModel.fromApi(event.target.value))}
-                  disabled={disabled || submitting}
-                >
-                  {VISIBILITY_OPTIONS.map((option) => (
-                    <option key={option.kind} value={VisibilityModel.toApi(option)}>
-                      {VisibilityModel.label(option)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <label className="composer-cw">
-              <input
-                type="checkbox"
-                checked={showCw}
-                onChange={(event) => setShowCw(event.target.checked)}
-                disabled={disabled || submitting}
-              />
-              CW
-            </label>
-            {allowPoll ? (
-              <label className="composer-cw">
-                <input
-                  type="checkbox"
-                  checked={pollEnabled}
-                  onChange={(event) => {
-                    setPollEnabled(event.target.checked);
-                    if (event.target.checked) {
-                      clearMediaAttachments();
+                <label className="composer-check">
+                  <input
+                    type="checkbox"
+                    checked={poll.multiple}
+                    onChange={(event) =>
+                      setPoll((current) => ({ ...current, multiple: event.target.checked }))
                     }
-                  }}
-                  disabled={disabled || submitting || readyMediaIds.length > 0}
-                />
-                アンケート
-              </label>
-            ) : null}
-            {allowSchedule ? (
-              <label className="composer-cw">
-                <input
-                  type="checkbox"
-                  checked={scheduleEnabled}
-                  onChange={(event) => setScheduleEnabled(event.target.checked)}
-                  disabled={disabled || submitting}
-                />
-                予約
-              </label>
-            ) : null}
-            {emojis.length > 0 ? (
-              <button
-                type="button"
-                className="app-button app-button-secondary"
-                onClick={() => setEmojiOpen((current) => !current)}
-                disabled={disabled || submitting}
-              >
-                絵文字
-              </button>
-            ) : null}
-            <span
-              className={`composer-count${remaining < 20 ? " is-low" : ""}${remaining < 0 ? " is-over" : ""}`}
-              aria-live="polite"
-            >
-              {remaining}
-            </span>
-            <span className="composer-shortcut-hint app-muted" aria-hidden="true">
-              {modKeyLabel()}↵ で{submitLabel}
-            </span>
-            {onCancel ? (
-              <button
-                type="button"
-                className="app-button app-button-secondary"
-                onClick={onCancel}
-                disabled={submitting}
-              >
-                キャンセル
-              </button>
-            ) : null}
-            <button
-              type="button"
-              className="app-button"
-              onClick={() => void handleSubmit()}
-              disabled={!canSubmit}
-            >
-              {submitting ? "送信中…" : scheduleEnabled ? "予約する" : submitLabel}
-            </button>
-          </div>
+                    disabled={busy}
+                  />
+                  複数選択可
+                </label>
+              </div>
+            </div>
+          ) : null}
           {scheduleEnabled ? (
-            <label className="composer-schedule">
-              <span className="app-muted">投稿時刻（5分以上先）</span>
+            <label className="composer-panel composer-schedule">
+              <span className="app-muted">投稿時刻</span>
               <input
                 type="datetime-local"
                 value={scheduledLocal}
                 min={ScheduledAt.minLocalValue()}
                 onChange={(event) => setScheduledLocal(event.target.value)}
-                disabled={disabled || submitting}
+                disabled={busy}
               />
-              {!scheduleValid ? (
+              {scheduleValid ? (
+                <span className="app-muted">5分以上先を指定できます</span>
+              ) : (
                 <span className="app-error">予約は現在から5分以上先にしてください</span>
-              ) : null}
+              )}
             </label>
           ) : null}
-          {showCw ? (
-            <input
-              className="composer-spoiler"
-              value={spoilerText}
-              onChange={(event) => setSpoilerText(event.target.value)}
-              placeholder="コンテンツ警告"
-              disabled={disabled || submitting}
-            />
-          ) : null}
           {error ? <p className="app-error">{error}</p> : null}
+        </div>
+      </div>
+      <div className="composer-toolbar">
+        {emojiOpen && emojis.length > 0 ? (
+          <div
+            className="composer-emoji-picker"
+            role="listbox"
+            aria-label="カスタム絵文字"
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                setEmojiOpen(false);
+              }
+            }}
+          >
+            {emojis.map((emoji) => (
+              <button
+                key={emoji.shortcode}
+                type="button"
+                title={`:${emoji.shortcode}:`}
+                onClick={() => insertEmoji(emoji.shortcode)}
+              >
+                <img src={emoji.url} alt={emoji.shortcode} />
+              </button>
+            ))}
+          </div>
+        ) : null}
+        <div className="composer-tools">
+          <ComposerMediaButton
+            attachmentCount={mediaAttachments.length}
+            disabled={busy || pollEnabled}
+            onSelectFiles={handleSelectFiles}
+          />
+          {allowPoll ? (
+            <ComposerToggle
+              label="アンケート"
+              pressed={pollEnabled}
+              disabled={busy || readyMediaIds.length > 0}
+              onToggle={(next) => {
+                setPollEnabled(next);
+                if (next) {
+                  clearMediaAttachments();
+                }
+              }}
+            >
+              <IconPoll />
+            </ComposerToggle>
+          ) : null}
+          <ComposerToggle label="コンテンツ警告（CW）" pressed={showCw} disabled={busy} onToggle={setShowCw}>
+            <IconWarning />
+          </ComposerToggle>
+          {emojis.length > 0 ? (
+            <button
+              type="button"
+              className="composer-tool"
+              aria-label="カスタム絵文字"
+              title="カスタム絵文字"
+              aria-expanded={emojiOpen}
+              onClick={() => setEmojiOpen((current) => !current)}
+              disabled={busy}
+            >
+              <IconSmile />
+            </button>
+          ) : null}
+          {allowSchedule ? (
+            <ComposerToggle label="予約投稿" pressed={scheduleEnabled} disabled={busy} onToggle={setScheduleEnabled}>
+              <IconClock />
+            </ComposerToggle>
+          ) : null}
+        </div>
+        <div className="composer-submit">
+          {text.length > 0 ? <CharacterGauge remaining={remaining} /> : null}
+          <button
+            type="button"
+            className="app-button"
+            title={`${modKeyLabel()}↵ で${submitLabel}`}
+            onClick={() => void handleSubmit()}
+            disabled={!canSubmit}
+          >
+            {submitText}
+          </button>
         </div>
       </div>
     </section>
   );
 });
+
+type ComposerToggleProps = Readonly<{
+  label: string;
+  pressed: boolean;
+  disabled?: boolean;
+  onToggle: (next: boolean) => void;
+  children: ReactNode;
+}>;
+
+/** An icon button that turns a composer option (poll, CW, schedule) on or off. */
+const ComposerToggle = ({ label, pressed, disabled = false, onToggle, children }: ComposerToggleProps) => (
+  <button
+    type="button"
+    className="composer-tool"
+    aria-label={label}
+    title={label}
+    aria-pressed={pressed}
+    onClick={() => onToggle(!pressed)}
+    disabled={disabled}
+  >
+    {children}
+  </button>
+);
+
+const GAUGE_RADIUS = 9;
+const GAUGE_CIRCUMFERENCE = 2 * Math.PI * GAUGE_RADIUS;
+/** Show the number only once the limit is close. */
+const GAUGE_NUMBER_FROM = 50;
+
+/** A ring that fills as the post nears the character limit. */
+const CharacterGauge = ({ remaining }: Readonly<{ remaining: number }>) => {
+  const used = Math.min(1, Math.max(0, 1 - remaining / STATUS_MAX_CHARACTERS));
+  const state = remaining < 0 ? " is-over" : remaining <= GAUGE_NUMBER_FROM ? " is-low" : "";
+  return (
+    <span className={`composer-count${state}`} aria-live="polite" aria-label={`残り ${remaining} 文字`}>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle className="composer-count-track" cx="12" cy="12" r={GAUGE_RADIUS} />
+        <circle
+          className="composer-count-fill"
+          cx="12"
+          cy="12"
+          r={GAUGE_RADIUS}
+          strokeDasharray={GAUGE_CIRCUMFERENCE}
+          strokeDashoffset={GAUGE_CIRCUMFERENCE * (1 - used)}
+        />
+      </svg>
+      {remaining <= GAUGE_NUMBER_FROM ? <span>{remaining}</span> : null}
+    </span>
+  );
+};

@@ -111,3 +111,40 @@ export const IconMore = (props: IconProps) => (
     <circle cx="18.5" cy="12" r="1.6" />
   </svg>
 );
+
+export const IconImage = (props: IconProps) => (
+  <svg {...strokeIcon(props)}>
+    <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+    <circle cx="9" cy="10" r="1.6" />
+    <path d="m20.5 15.5-4.5-4.5-9 8.5" />
+  </svg>
+);
+
+export const IconPoll = (props: IconProps) => (
+  <svg {...strokeIcon(props)}>
+    <path d="M5 6.5h9M5 12h14M5 17.5h6" />
+  </svg>
+);
+
+export const IconWarning = (props: IconProps) => (
+  <svg {...strokeIcon(props)}>
+    <path d="M12 4 2.8 19.5h18.4L12 4Z" />
+    <path d="M12 10v4" />
+    <path d="M12 17h.01" />
+  </svg>
+);
+
+export const IconSmile = (props: IconProps) => (
+  <svg {...strokeIcon(props)}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M8.5 14a4 4 0 0 0 7 0" />
+    <path d="M9.25 9.5h.01M14.75 9.5h.01" />
+  </svg>
+);
+
+export const IconClock = (props: IconProps) => (
+  <svg {...strokeIcon(props)}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M12 7.5V12l3 2" />
+  </svg>
+);

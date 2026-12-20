@@ -12,6 +12,7 @@ import { useCompose } from "@/ui/context/ComposeContext";
 import { useConfirm } from "@/ui/context/ConfirmContext";
 import { useViewCache } from "@/ui/context/ViewCacheContext";
 import { useFocusTrap } from "@/ui/hooks/useFocusTrap";
+import { IconClose } from "@/ui/components/icons";
 
 /** Modal composer driven by `ComposeContext`; mount once inside `ComposeProvider`. */
 export const ComposeSheet = () => {
@@ -152,6 +153,9 @@ export const ComposeSheet = () => {
     onClose();
   };
 
+  const title =
+    intent.kind === "Edit" ? "投稿を編集" : intent.kind === "Quote" ? "引用して投稿" : "新規投稿";
+
   const composerKey =
     intent.kind === "Edit"
       ? `edit-${intent.statusId}`
@@ -172,9 +176,20 @@ export const ComposeSheet = () => {
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-label={intent.kind === "Edit" ? "投稿を編集" : "新規投稿"}
+        aria-label={title}
         onClick={(event) => event.stopPropagation()}
       >
+        <header className="compose-sheet-header">
+          <button
+            type="button"
+            className="composer-tool"
+            aria-label="閉じる"
+            onClick={() => void requestClose()}
+          >
+            <IconClose />
+          </button>
+          <h2>{title}</h2>
+        </header>
         {intent.kind === "Edit" && !editReady && !loadError ? (
           <p className="app-muted">読み込み中…</p>
         ) : null}
@@ -190,7 +205,6 @@ export const ComposeSheet = () => {
             quotedStatusId={intent.kind === "Quote" ? intent.quotedStatusId : undefined}
             quotedPreview={intent.kind === "Quote" ? intent.quotedPreview : null}
             allowSchedule={intent.kind !== "Edit"}
-            onCancel={() => void requestClose()}
             onSubmit={handleSubmit}
           />
         ) : null}
