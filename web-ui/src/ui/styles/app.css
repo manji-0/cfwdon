@@ -204,7 +204,6 @@ button {
 
 .me-hub-nav {
   display: flex;
-  flex-wrap: wrap;
   gap: 0.5rem;
   margin: 0 0 1rem;
 }
@@ -1958,25 +1957,9 @@ fieldset.settings-field {
   margin-bottom: 0.75rem;
 }
 
-/* Ten filters do not fit one line, so scroll them sideways instead of
-   wrapping into two or three rows; the fade hints at the rest. */
 .notification-toolbar .timeline-tabs {
   flex: 1;
-  min-width: 0;
-  flex-wrap: nowrap;
   margin: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-  mask-image: linear-gradient(to right, #000 calc(100% - 1.5rem), transparent);
-}
-
-.notification-toolbar .timeline-tabs::-webkit-scrollbar {
-  display: none;
-}
-
-.notification-toolbar .timeline-tabs button {
-  flex-shrink: 0;
-  white-space: nowrap;
 }
 
 .notification-card-header {
@@ -2100,4 +2083,25 @@ fieldset.settings-field {
   margin: 0 0.05em;
   vertical-align: -0.35em;
   object-fit: contain;
+}
+
+
+/* A row of chips or buttons that scrolls sideways instead of wrapping into
+   extra rows; the fade at the end hints that more items follow. Kept last so
+   it overrides the wrapping of the rows it is added to. */
+.app-scroll-row {
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  mask-image: linear-gradient(to right, #000 calc(100% - 1.5rem), transparent);
+}
+
+.app-scroll-row::-webkit-scrollbar {
+  display: none;
+}
+
+.app-scroll-row > * {
+  flex-shrink: 0;
+  white-space: nowrap;
 }

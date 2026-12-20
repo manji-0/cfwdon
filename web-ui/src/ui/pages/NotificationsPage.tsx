@@ -232,7 +232,7 @@ export const NotificationsPage = () => {
     <AppShell title="受信">
       <InboxTabs />
       <div className="notification-toolbar">
-        <nav className="timeline-tabs" aria-label="通知の種類">
+        <nav className="timeline-tabs app-scroll-row" aria-label="通知の種類">
           <button
             type="button"
             className={filter === "all" ? "is-active" : undefined}

@@ -10,7 +10,7 @@ const ME_LINKS = [
 ] as const;
 
 export const MeHubNav = () => (
-  <nav className="me-hub-nav" aria-label="自分">
+  <nav className="me-hub-nav app-scroll-row" aria-label="自分">
     {ME_LINKS.map((item) => (
       <AppLink key={item.kind} className="app-button app-button-secondary" to={item}>
         {AppRoute.label(item)}
