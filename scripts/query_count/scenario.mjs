@@ -1,5 +1,7 @@
 // Same scenario as tstodon's query-count.bench.test.ts, over HTTP against a
 // worker whose entry exposes /__qc (statements, rounds, batches, sql).
+import { remoteUri, remoteWorld } from "./remote.mjs";
+
 const base = process.env.BASE ?? "http://localhost:8787";
 const verbose = process.env.VERBOSE ?? "";
 const names = ["alice", "bob", "carol", "f1", "f2", "f3", "f4", "f5", "f6"];
@@ -18,7 +20,7 @@ const call = async (who, method, path, body) => {
   return { status: r.status, json };
 };
 const qc = async () => (await fetch(base + "/__qc")).json();
-const stable = (v) => JSON.stringify(v, null, 1).replace(/\d{4}-\d\d-\d\dT[\d:.]+Z?/g, "TS").replace(/\d{15,}/g, "N").replace(/[0-9a-f]{32}/g, "H");
+const stable = (v) => JSON.stringify(v, null, 1).replace(/\d{4}-\d\d-\d\dT[\d:.]+Z?/g, "TS").replace(/[0-9a-f]{32}/g, "H").replace(/\d{15,}/g, "N");
 const shape = (label, v) => { if (process.env.SHAPE) console.log("SHAPE|" + label + "|" + stable(v)); };
 const id = (r) => { if (!r.json?.id) throw new Error(JSON.stringify(r.json).slice(0, 300)); return r.json.id; };
 const measure = async (label, who, method, path, body) => {
@@ -108,4 +110,20 @@ if (process.env.SHAPE) {
   shape("notifications_v2", (await call("alice", "GET", "/api/v2/notifications?limit=40")).json);
   shape("notifications_unread", (await call("alice", "GET", "/api/v1/notifications/unread_count")).json);
   shape("notifications_mentions", (await call("alice", "GET", "/api/v1/notifications?types[]=mention&limit=5")).json);
+  // Notifications whose statuses embed another one: three quotes of
+  // different posts, and a subscribed account's boosts.
+  await call("alice", "POST", `/api/v1/accounts/${ids.carol}/follow`, { notify: true });
+  for (let n = 0; n < 3; n++) {
+    const own = id(await call("alice", "POST", "/api/v1/statuses", { status: `quote target ${n}` }));
+    await call("carol", "POST", "/api/v1/statuses", { status: `quoting ${n}`, quoted_status_id: own });
+    await call("carol", "POST", `/api/v1/statuses/${bobStatuses[10 + n]}/reblog`);
+  }
+  // Remote mentions: a plain one with media, a quote, and a reply.
+  const remote = remoteWorld(base);
+  await remote.author(ids.alice);
+  await remote.post("mention", { mentions: ids.alice, media: true });
+  await remote.post("quote", { mentions: ids.alice, quoteOf: remoteUri("mention") });
+  await remote.post("reply", { mentions: ids.alice, replyTo: remoteUri("mention") });
+  await sleep(1000);
+  shape("notifications_embeds", await measure("notifications(40, embeds)", "alice", "GET", "/api/v1/notifications?limit=40"));
 }

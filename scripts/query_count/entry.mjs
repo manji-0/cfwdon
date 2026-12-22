@@ -4,7 +4,8 @@
 // starts when no other statement is in flight), D1 rows read and written,
 // Durable Object requests, Queue messages, KV reads and writes, and Workflow
 // instances. The tally is also snapshotted when the response is returned;
-// GET /__qc returns both and resets them.
+// GET /__qc returns both and resets them. POST /__sql runs a JSON
+// array of SQL statements.
 import Base from "./index.js";
 export { ContainerStartupOptions, MinifyConfig, R2Range, RateLimitCounter, StreamHub } from "./index.js";
 
@@ -165,12 +166,23 @@ export default class extends Base {
       patchD1(this.env.DB);
       patchBindings(this.env);
     }
+    if (this.env.QUERY_COUNT_NO_STREAM_HUB) {
+      this.env.STREAM_HUB.getByName = () => {
+        throw new Error("StreamHub is off for this scenario");
+      };
+    }
     const url = new URL(request.url);
     if (url.pathname === "/__qc") {
       const out = { ...tally, atResponse };
       tally = emptyTally();
       atResponse = undefined;
       return Response.json(out);
+    }
+    // Scenarios insert remote rows here: no remote server is there to deliver them.
+    if (url.pathname === "/__sql") {
+      const statements = await request.json();
+      await this.env.DB.batch(statements.map((sql) => this.env.DB.prepare(sql)));
+      return new Response("ok");
     }
     const response = await super.fetch(request);
     atResponse = { ...tally, sql: [...tally.sql] };
