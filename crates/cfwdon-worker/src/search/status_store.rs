@@ -212,7 +212,13 @@ pub(crate) async fn search_local_status_rows(
     } else {
         patterns.len()
     };
-    let search_clauses = search_like_clauses(LOCAL_STATUS_SEARCH_COLUMNS, 2, pattern_count);
+    // The patterns follow the author binding, if there is one.
+    let first_pattern_slot = if account_id.is_some() { 2 } else { 1 };
+    let search_clauses = search_like_clauses(
+        LOCAL_STATUS_SEARCH_COLUMNS,
+        first_pattern_slot,
+        pattern_count,
+    );
     let search_filter = if pattern_count == 0 {
         "1 = 1".to_owned()
     } else {
@@ -287,7 +293,13 @@ pub(crate) async fn search_remote_status_rows(
     } else {
         patterns.len()
     };
-    let search_clauses = search_like_clauses(REMOTE_STATUS_SEARCH_COLUMNS, 2, pattern_count);
+    // The patterns follow the author binding, if there is one.
+    let first_pattern_slot = if actor_uri.is_some() { 2 } else { 1 };
+    let search_clauses = search_like_clauses(
+        REMOTE_STATUS_SEARCH_COLUMNS,
+        first_pattern_slot,
+        pattern_count,
+    );
     let search_filter = if pattern_count == 0 {
         "1 = 1".to_owned()
     } else {

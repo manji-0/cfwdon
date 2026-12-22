@@ -154,6 +154,12 @@ const lists = async (when) => {
   await show(`list ${when}`, "alice", "GET", `/api/v1/timelines/list/${list}`);
   await show(`list ${when} paged`, "alice", "GET", `/api/v1/timelines/list/${list}?max_id=${made.media.id}&limit=2`);
 };
+for (const who of ["alice", "carol"]) {
+  for (const q of ["QUOTABLE", "followers only", "plain", "from:qcbob quotable", "from:rita@remote.example plain", "zzz"]) {
+    const { status, json } = await call(who, "GET", `/api/v2/search?type=statuses&q=${encodeURIComponent(q)}`);
+    console.log(`== search ${q} | ${who} | ${status} | ${labelled(JSON.stringify(json.statuses.map(({ account, content }) => [account.acct, content.replace(/<[^>]+>/g, "")]).sort()))}`);
+  }
+}
 await show("pin", "bob", "POST", `/api/v1/statuses/${made.public.id}/pin`);
 
 // Every list must state the quote policy the post itself states: a list whose
