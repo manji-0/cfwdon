@@ -1,8 +1,5 @@
 use crate::db_utils::{IdSet, d1_results, json_string_array, sql_in_json_each};
-use crate::delivery::{
-    enqueue_addressed_create_activity, enqueue_direct_create_activity,
-    outbox_create_insert_statement_with_attachments,
-};
+use crate::delivery::create_activity_statements;
 use crate::media::{UpdateMediaRequest, has_dimension_parser, parse_media_focus};
 use crate::store::media::{
     MediaAttachmentRow, OrphanMediaRow, find_media_attachment_by_id, require_media_attachment_by_id,
@@ -433,9 +430,7 @@ pub(crate) async fn attach_media_and_enqueue_outbox(
     bindings.push(D1Type::Integer(media.len() as i32));
     let attach_statement = db.prepare(sql).bind_refs(bindings.iter())?;
 
-    let outbox_statement =
-        outbox_create_insert_statement_with_attachments(db, config, account, status, Some(media))
-            .await?;
+    let deliveries = create_activity_statements(db, config, account, status, media).await?;
 
     let attach_result = attach_statement.run().await?;
     if !d1_result_did_change(&attach_result)? {
@@ -444,11 +439,8 @@ pub(crate) async fn attach_media_and_enqueue_outbox(
         ));
     }
 
-    if let Some(outbox_statement) = outbox_statement {
-        outbox_statement.run().await?;
-        enqueue_addressed_create_activity(db, config, account, status, Some(media)).await?;
-    } else {
-        enqueue_direct_create_activity(db, config, account, status, Some(media)).await?;
+    if !deliveries.is_empty() {
+        db.batch(deliveries).await?;
     }
 
     Ok(())

@@ -314,15 +314,18 @@ pub(crate) async fn build_activitypub_note(
 ) -> Result<serde_json::Value> {
     let actor = actor_url(config, account.username());
     let note_id = local_status_ap_id(config, account, status);
-    let audiences = activitypub_audiences_for_status(db, config, account, status).await?;
-    let poll = find_status_poll_by_status_id(db, &status.id).await?;
-    let reply_uri = resolve_reply_object_uri(db, status).await?;
-    let tags = build_activitypub_note_tags(db, config, account, status).await?;
-    let attachments = if let Some(attachments) = attachment_override {
-        attachments.to_vec()
-    } else {
-        find_media_attachments_by_status_id(db, &status.id).await?
-    };
+    let (audiences, poll, reply_uri, tags, attachments) = futures_util::try_join!(
+        activitypub_audiences_for_status(db, config, account, status),
+        find_status_poll_by_status_id(db, &status.id),
+        resolve_reply_object_uri(db, status),
+        build_activitypub_note_tags(db, config, account, status),
+        async {
+            match attachment_override {
+                Some(attachments) => Ok(attachments.to_vec()),
+                None => find_media_attachments_by_status_id(db, &status.id).await,
+            }
+        },
+    )?;
     let has_quote = status_has_active_quote(status);
     let mention_links = tags
         .iter()

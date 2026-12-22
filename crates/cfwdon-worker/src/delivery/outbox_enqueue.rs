@@ -135,140 +135,67 @@ async fn remote_direct_delivery_inboxes(
     remote_addressed_delivery_inboxes(db, config, account_id, &[to_audiences]).await
 }
 
-async fn build_create_activity_payload(
+/// Queues the Create of a new local status: one delivery to the followers unless
+/// the status is direct, and one per inbox of the remote actors it addresses
+/// (mentions, reply parent). The rows refer to the status, so it is stored first.
+/// `attachments` is what the note carries; the media rows may not be attached yet.
+pub(crate) async fn create_activity_statements(
     db: &D1Database,
     config: &AppConfig,
     account: &LocalAccount,
     status: &LocalStatus,
-    attachments_override: Option<&[MediaAttachmentRow]>,
-) -> Result<(String, String)> {
+    attachments: &[MediaAttachmentRow],
+) -> Result<Vec<D1PreparedStatement>> {
     let note =
-        build_activitypub_note(db, config, account, status, false, attachments_override).await?;
+        build_activitypub_note(db, config, account, status, false, Some(attachments)).await?;
     let note_id = note
         .get("id")
         .and_then(serde_json::Value::as_str)
         .ok_or_else(|| Error::RustError("activitypub note id missing".to_owned()))?;
+    let to = note
+        .get("to")
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!([]));
+    let cc = note
+        .get("cc")
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!([]));
     let activity_id = format!("{note_id}/activity");
+    let addressed_inboxes =
+        remote_addressed_delivery_inboxes(db, config, account.id(), &[&to, &cc]).await?;
     let activity = serde_json::json!({
         "@context": create_activity_context(status),
         "type": "Create",
         "id": activity_id,
         "actor": actor_url(config, account.username()),
         "published": activitypub_datetime_string(&status.created_at),
-        "to": note.get("to").cloned().unwrap_or_else(|| serde_json::json!([])),
-        "cc": note.get("cc").cloned().unwrap_or_else(|| serde_json::json!([])),
+        "to": to,
+        "cc": cc,
         "object": note,
     });
     let payload_json = serde_json::to_string(&activity).map_err(|error| {
         Error::RustError(format!("failed to serialize queued activity: {error}"))
     })?;
-    Ok((activity_id, payload_json))
-}
 
-/// Generic follower-fanout Create (public / unlisted / followers-only).
-/// Direct Creates are handled by [`enqueue_direct_create_activity`] after the
-/// status row exists, because they need per-recipient inbox targeting.
-/// Explicit mention/reply recipients are enqueued by
-/// [`enqueue_addressed_create_activity`].
-pub(crate) async fn outbox_create_insert_statement(
-    db: &D1Database,
-    config: &AppConfig,
-    account: &LocalAccount,
-    status: &LocalStatus,
-) -> Result<Option<D1PreparedStatement>> {
-    outbox_create_insert_statement_with_attachments(db, config, account, status, None).await
-}
-
-pub(crate) async fn outbox_create_insert_statement_with_attachments(
-    db: &D1Database,
-    config: &AppConfig,
-    account: &LocalAccount,
-    status: &LocalStatus,
-    attachments_override: Option<&[MediaAttachmentRow]>,
-) -> Result<Option<D1PreparedStatement>> {
-    if status.visibility == Visibility::Direct {
-        return Ok(None);
-    }
-
-    let (activity_id, payload_json) =
-        build_create_activity_payload(db, config, account, status, attachments_override).await?;
-
-    outbox_delivery_insert_statement(
-        db,
-        account.id(),
-        &status.id,
-        &activity_id,
-        "Create",
-        &payload_json,
-    )
-    .map(Some)
-}
-
-pub(crate) async fn enqueue_direct_create_activity(
-    db: &D1Database,
-    config: &AppConfig,
-    account: &LocalAccount,
-    status: &LocalStatus,
-    attachments_override: Option<&[MediaAttachmentRow]>,
-) -> Result<()> {
+    let mut statements = Vec::new();
     if status.visibility != Visibility::Direct {
-        return Ok(());
+        statements.push(outbox_delivery_insert_statement(
+            db,
+            account.id(),
+            &status.id,
+            &activity_id,
+            "Create",
+            &payload_json,
+        )?);
     }
-
-    let (to_audiences, _) = activitypub_audiences_for_status(db, config, account, status).await?;
-    let inboxes = remote_direct_delivery_inboxes(db, config, account.id(), &to_audiences).await?;
-    if inboxes.is_empty() {
-        return Ok(());
-    }
-
-    let (_, payload_json) =
-        build_create_activity_payload(db, config, account, status, attachments_override).await?;
-    enqueue_targeted_outbox_activity(
+    statements.extend(targeted_outbox_statements(
         db,
         account.id(),
-        Some(status.id.as_str()),
+        Some(&status.id),
         &payload_json,
-        &inboxes,
-    )
-    .await
-}
-
-/// Deliver Create to explicitly addressed remote actors (mentions / reply parent)
-/// in addition to follower sharedInbox fan-out.
-pub(crate) async fn enqueue_addressed_create_activity(
-    db: &D1Database,
-    config: &AppConfig,
-    account: &LocalAccount,
-    status: &LocalStatus,
-    attachments_override: Option<&[MediaAttachmentRow]>,
-) -> Result<()> {
-    if status.visibility == Visibility::Direct {
-        return Ok(());
-    }
-
-    let (to_audiences, cc_audiences) =
-        activitypub_audiences_for_status(db, config, account, status).await?;
-    let inboxes = remote_addressed_delivery_inboxes(
-        db,
-        config,
-        account.id(),
-        &[&to_audiences, &cc_audiences],
-    )
-    .await?;
-    if inboxes.is_empty() {
-        return Ok(());
-    }
-
-    let (_, payload_json) =
-        build_create_activity_payload(db, config, account, status, attachments_override).await?;
-    enqueue_targeted_outbox_activity(
-        db,
-        account.id(),
-        Some(status.id.as_str()),
-        &payload_json,
-        &inboxes,
-    )
-    .await
+        &addressed_inboxes,
+    )?);
+    Ok(statements)
 }
 
 pub(crate) async fn outbox_delete_insert_statement(

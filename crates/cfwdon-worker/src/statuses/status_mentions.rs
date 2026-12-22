@@ -6,6 +6,7 @@ use crate::content_helpers::extract_account_handles_from_text;
 use crate::db_utils::{d1_results, json_string_array, sql_in_json_each};
 use crate::identity::{actor_url, remote_account_rest_id};
 use crate::store::remote::find_remote_actors_by_actor_uris;
+use crate::tracked_d1::D1PreparedStatement;
 use cfwdon_core::AppConfig;
 use std::collections::{HashMap, HashSet};
 use worker::{Result, d1::D1Type};
@@ -30,6 +31,18 @@ pub(crate) async fn replace_local_status_mentions(
 ) -> Result<()> {
     let rows = resolve_rows_from_text(db, config, text).await?;
     replace_status_mention_rows(db, status_id, created_at, &rows).await
+}
+
+/// The mention rows of a local status that has none yet.
+pub(crate) async fn new_status_mention_statements(
+    db: &D1Database,
+    config: &AppConfig,
+    status_id: &str,
+    created_at: &str,
+    text: &str,
+) -> Result<Vec<D1PreparedStatement>> {
+    let rows = resolve_rows_from_text(db, config, text).await?;
+    status_mention_insert_statements(db, status_id, created_at, &rows)
 }
 
 /// Statuses one hourly run resolves from `status_mentions_backfill`. Each costs
@@ -272,7 +285,22 @@ async fn replace_status_mention_rows(
         db.prepare("DELETE FROM status_mentions WHERE status_id = ?1")
             .bind_refs(&status_binding)?,
     ];
+    statements.extend(status_mention_insert_statements(
+        db, status_id, created_at, rows,
+    )?);
 
+    // One batch keeps the replace atomic as well as a single round trip.
+    db.batch(statements).await?;
+    Ok(())
+}
+
+fn status_mention_insert_statements(
+    db: &D1Database,
+    status_id: &str,
+    created_at: &str,
+    rows: &[MentionRow],
+) -> Result<Vec<D1PreparedStatement>> {
+    let mut statements = Vec::with_capacity(rows.len());
     for row in rows {
         let account_id_val: D1Type<'_> = match &row.account_id {
             Some(id) => D1Type::Text(id.as_str()),
@@ -301,10 +329,7 @@ async fn replace_status_mention_rows(
             .bind_refs(bindings.iter())?,
         );
     }
-
-    // One batch keeps the replace atomic as well as a single round trip.
-    db.batch(statements).await?;
-    Ok(())
+    Ok(statements)
 }
 
 async fn replace_remote_status_mention_rows(

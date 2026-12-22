@@ -1,8 +1,10 @@
 use super::{
-    LocalAccount, LocalStatusResponsePreload,
-    build_local_status_response_with_quote_count_preloads, find_local_status_by_object_uri,
-    insert_status, load_local_status_response_preload, preload_local_status_viewer_state,
-    preload_status_quote_counts,
+    LocalAccount, LocalStatusResponsePreload, StoredMentionsPreload, StoredMentionsTable,
+    build_local_status_response_with_quote_count_preloads,
+    build_local_status_response_with_timeline_preloads, find_local_status_by_object_uri,
+    insert_status, load_in_reply_to_account_id, load_local_status_response_preload,
+    preload_local_status_viewer_state, preload_mention_accounts_from_texts,
+    preload_status_applications, preload_status_quote_counts, preload_stored_status_mentions,
 };
 use crate::activitypub::local_status_ap_id;
 use crate::auth::find_account_by_username;
@@ -148,23 +150,46 @@ async fn build_published_status_artifacts(
     config: &AppConfig,
     account: &LocalAccount,
     status: &LocalStatus,
+    has_media: bool,
 ) -> Result<PublishedStatusArtifacts> {
-    let response_preload = load_local_status_response_preload(db, status).await?;
-    let has_media = !response_preload.media.is_empty();
     let status_ids = vec![status.id.clone()];
     let quote_count_uris = vec![local_status_ap_id(config, account, status)];
     let status_refs = vec![status];
-    let (counts_preload, quote_counts_preload, poll_preload, viewer_state_preload, filter_matcher) =
-        futures_util::try_join!(
-            preload_status_counts(db, &status_ids, &[]),
-            preload_status_quote_counts(db, &quote_count_uris),
-            preload_mastodon_poll_responses(db, &status_ids, Some(account)),
-            preload_local_status_viewer_state(db, account.id(), &status_refs, None),
-            load_account_filter_matcher(db, account.id()),
-        )?;
-    let response = build_local_status_response_with_quote_count_preloads(
+    let mention_texts = [status.text.as_str()];
+    let (
+        response_preload,
+        counts_preload,
+        quote_counts_preload,
+        poll_preload,
+        viewer_state_preload,
+        filter_matcher,
+        application_preload,
+        mut mention_preload,
+        stored_mentions,
+    ) = futures_util::try_join!(
+        async {
+            if has_media {
+                return load_local_status_response_preload(db, status).await;
+            }
+            Ok(LocalStatusResponsePreload {
+                media: Vec::new(),
+                in_reply_to_account_id: load_in_reply_to_account_id(db, status).await?,
+            })
+        },
+        preload_status_counts(db, &status_ids, &[]),
+        preload_status_quote_counts(db, &quote_count_uris),
+        preload_mastodon_poll_responses(db, &status_ids, Some(account)),
+        preload_local_status_viewer_state(db, account.id(), &status_refs, None),
+        load_account_filter_matcher(db, account.id()),
+        preload_status_applications(db, config, &status_refs),
+        preload_mention_accounts_from_texts(db, config, &mention_texts),
+        preload_stored_status_mentions(db, StoredMentionsTable::Local, &status_ids),
+    )?;
+    mention_preload.add_stored_mentions(stored_mentions, StoredMentionsPreload::default());
+    let response = build_local_status_response_with_timeline_preloads(
         db,
         config,
+        None,
         Some(account),
         status,
         account,
@@ -175,6 +200,8 @@ async fn build_published_status_artifacts(
         Some(&quote_counts_preload),
         Some(&poll_preload),
         Some(&viewer_state_preload),
+        Some(&application_preload),
+        Some(&mention_preload),
         None,
     )
     .await?;
@@ -358,7 +385,14 @@ pub(crate) async fn create_published_status_and_response(
         attach_media_and_enqueue_outbox(db, config, input.account, &status, input.pending_media)
             .await?;
     }
-    let artifacts = build_published_status_artifacts(db, config, input.account, &status).await?;
+    let artifacts = build_published_status_artifacts(
+        db,
+        config,
+        input.account,
+        &status,
+        !input.pending_media.is_empty(),
+    )
+    .await?;
     let response = artifacts.response.clone();
 
     // Push and stream fan-out run after the response; D1 already holds the status.

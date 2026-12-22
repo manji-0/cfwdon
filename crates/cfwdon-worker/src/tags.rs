@@ -5,7 +5,7 @@ use crate::search::normalize_search_match_text;
 use crate::statuses::{list_local_public_timeline_statuses, list_remote_public_timeline_statuses};
 use crate::time_html::now_unix_timestamp;
 use crate::timelines::ResolvedTimelineCursor;
-use crate::tracked_d1::D1Database;
+use crate::tracked_d1::{D1Database, D1PreparedStatement};
 use crate::trends_cache::{TRENDING_TAGS_CACHE_SIZE, store_trending_tags_cache};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
@@ -318,6 +318,42 @@ fn tag_prefix_upper_bound(value: &str) -> Option<String> {
     Some(upper)
 }
 
+/// The hashtag rows of a local status that has none yet.
+pub(crate) fn new_status_hashtag_statements(
+    db: &D1Database,
+    status_id: &str,
+    account_id: &str,
+    created_at: &str,
+    text: &str,
+) -> Result<Vec<D1PreparedStatement>> {
+    extract_hashtags_from_text(text)
+        .into_iter()
+        .collect::<HashSet<_>>()
+        .iter()
+        .map(|tag| status_hashtag_insert_statement(db, status_id, tag, account_id, created_at))
+        .collect()
+}
+
+fn status_hashtag_insert_statement(
+    db: &D1Database,
+    status_id: &str,
+    tag: &str,
+    account_id: &str,
+    created_at: &str,
+) -> Result<D1PreparedStatement> {
+    let bindings = [
+        D1Type::Text(status_id),
+        D1Type::Text(tag),
+        D1Type::Text(account_id),
+        D1Type::Text(created_at),
+    ];
+    db.prepare(
+        "INSERT OR IGNORE INTO status_hashtags (status_id, tag, account_id, created_at)
+         VALUES (?1, ?2, ?3, ?4)",
+    )
+    .bind_refs(bindings.iter())
+}
+
 pub(crate) async fn replace_local_status_hashtags(
     db: &D1Database,
     status_id: &str,
@@ -340,19 +376,9 @@ pub(crate) async fn replace_local_status_hashtags(
     }
 
     for tag in next.difference(&existing) {
-        let bindings = [
-            D1Type::Text(status_id),
-            D1Type::Text(tag.as_str()),
-            D1Type::Text(account_id),
-            D1Type::Text(created_at),
-        ];
-        statements.push(
-            db.prepare(
-                "INSERT OR IGNORE INTO status_hashtags (status_id, tag, account_id, created_at)
-                 VALUES (?1, ?2, ?3, ?4)",
-            )
-            .bind_refs(bindings.iter())?,
-        );
+        statements.push(status_hashtag_insert_statement(
+            db, status_id, tag, account_id, created_at,
+        )?);
     }
 
     if !statements.is_empty() {

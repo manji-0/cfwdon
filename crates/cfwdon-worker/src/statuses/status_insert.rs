@@ -1,15 +1,12 @@
 use super::{
-    build_status_card_value, find_local_status_by_object_uri, replace_local_status_mentions,
+    build_status_card_value, find_local_status_by_object_uri, new_status_mention_statements,
     status_from_record,
 };
 use crate::background_jobs::{JOB_CARD_UNFURL, card_unfurl_payload, soft_enqueue_background_job};
-use crate::delivery::{
-    enqueue_addressed_create_activity, enqueue_direct_create_activity,
-    outbox_create_insert_statement,
-};
+use crate::delivery::create_activity_statements;
 use crate::id_utils::generate_entity_id;
 use crate::identity::actor_url;
-use crate::tags::replace_local_status_hashtags;
+use crate::tags::new_status_hashtag_statements;
 use crate::time_html::{add_seconds_to_iso_string, now_iso_string, render_status_html};
 use crate::tracked_d1::{D1Database, D1PreparedStatement};
 use cfwdon_core::AppConfig;
@@ -74,70 +71,66 @@ pub(crate) async fn insert_status(
 
     let preview = LocalStatus::try_from_record(stored.to_record())
         .map_err(|error| worker::Error::RustError(error.to_string()))?;
-    let outbox_statement = if defer_outbox {
-        None
-    } else {
-        outbox_create_insert_statement(db, config, account, &preview).await?
-    };
-    insert_local_status_intent(db, &stored, outbox_statement).await?;
-
-    // Rows keyed by the new status id are independent of each other.
-    futures_util::try_join!(
+    let (deliveries, mentions) = futures_util::try_join!(
         async {
-            if !defer_outbox {
-                enqueue_direct_create_activity(db, config, account, &preview, None).await?;
-                enqueue_addressed_create_activity(db, config, account, &preview, None).await?;
+            // Media posts queue their Create once the media is attached.
+            if defer_outbox {
+                Ok(Vec::new())
+            } else {
+                create_activity_statements(db, config, account, &preview, &[]).await
             }
-            Ok::<(), worker::Error>(())
         },
-        replace_local_status_hashtags(
-            db,
-            &stored.status_id,
-            &stored.account_id,
-            &stored.created_at,
-            &stored.text_content,
-        ),
-        replace_local_status_mentions(
+        new_status_mention_statements(
             db,
             config,
             &stored.status_id,
             &stored.created_at,
             &stored.text_content,
         ),
-        async {
-            if let Some(poll) = draft.poll() {
-                insert_status_poll(db, &stored.status_id, poll, &stored.created_at).await?;
-            }
-            Ok(())
-        },
-        async {
-            if stored.card_json.is_some() {
-                let _ = soft_enqueue_background_job(
-                    db,
-                    JOB_CARD_UNFURL,
-                    &card_unfurl_payload("local", &stored.status_id),
-                    &stored.created_at,
-                )
-                .await;
-            }
-            Ok(())
-        },
     )?;
+    // The other rows refer to the status, so it goes first.
+    let mut statements = vec![status_insert_statement(db, &stored)?];
+    statements.extend(deliveries);
+    statements.extend(new_status_hashtag_statements(
+        db,
+        &stored.status_id,
+        &stored.account_id,
+        &stored.created_at,
+        &stored.text_content,
+    )?);
+    statements.extend(mentions);
+    if let Some(poll) = draft.poll() {
+        statements.extend(status_poll_statements(
+            db,
+            &stored.status_id,
+            poll,
+            &stored.created_at,
+        )?);
+    }
+    db.batch(statements).await?;
+
+    if stored.card_json.is_some() {
+        let _ = soft_enqueue_background_job(
+            db,
+            JOB_CARD_UNFURL,
+            &card_unfurl_payload("local", &stored.status_id),
+            &stored.created_at,
+        )
+        .await;
+    }
 
     // `preview` carries every column the INSERT wrote, so skip the re-read.
     Ok(preview)
 }
 
-async fn insert_local_status_intent(
+fn status_insert_statement(
     db: &D1Database,
     intent: &StoredLocalStatusIntent,
-    outbox_statement: Option<D1PreparedStatement>,
-) -> Result<()> {
+) -> Result<D1PreparedStatement> {
     let bindings = local_status_insert_bindings(intent);
 
-    let status_statement = db
-        .prepare(
-            "INSERT INTO statuses (
+    db.prepare(
+        "INSERT INTO statuses (
             id,
             account_id,
             ap_id,
@@ -181,18 +174,8 @@ async fn insert_local_status_intent(
             ?18,
             ?18
         )",
-        )
-        .bind_refs(bindings.iter())?;
-
-    match outbox_statement {
-        Some(outbox_statement) => {
-            db.batch(vec![status_statement, outbox_statement]).await?;
-        }
-        None => {
-            status_statement.run().await?;
-        }
-    }
-    Ok(())
+    )
+    .bind_refs(bindings.iter())
 }
 
 fn local_status_insert_bindings(intent: &StoredLocalStatusIntent) -> [D1Type<'_>; 18] {
@@ -386,6 +369,17 @@ pub(crate) async fn insert_status_poll(
     poll: &PollDraft,
     created_at: &str,
 ) -> Result<()> {
+    db.batch(status_poll_statements(db, status_id, poll, created_at)?)
+        .await?;
+    Ok(())
+}
+
+fn status_poll_statements(
+    db: &D1Database,
+    status_id: &str,
+    poll: &PollDraft,
+    created_at: &str,
+) -> Result<Vec<D1PreparedStatement>> {
     let poll_id = generate_entity_id(16)?;
     let expires_at = add_seconds_to_iso_string(created_at, poll.expires_in_seconds())?;
     let bindings = status_poll_insert_bindings(&poll_id, status_id, poll, &expires_at, created_at);
@@ -439,8 +433,7 @@ pub(crate) async fn insert_status_poll(
         );
     }
 
-    db.batch(statements).await?;
-    Ok(())
+    Ok(statements)
 }
 
 fn status_poll_insert_bindings<'a>(
