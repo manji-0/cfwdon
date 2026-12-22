@@ -2,7 +2,7 @@ use super::{
     build_status_card_value, find_local_status_by_object_uri, new_status_mention_statements,
     status_from_record,
 };
-use crate::background_jobs::{JOB_CARD_UNFURL, card_unfurl_payload, soft_enqueue_background_job};
+use crate::background_jobs::{JOB_CARD_UNFURL, background_job_statement, card_unfurl_payload};
 use crate::delivery::create_activity_statements;
 use crate::id_utils::generate_entity_id;
 use crate::identity::actor_url;
@@ -107,17 +107,15 @@ pub(crate) async fn insert_status(
     if let Some(poll) = &poll {
         statements.extend(status_poll_statements(db, poll, &stored.created_at)?);
     }
-    db.batch(statements).await?;
-
     if stored.card_json.is_some() {
-        let _ = soft_enqueue_background_job(
+        statements.push(background_job_statement(
             db,
             JOB_CARD_UNFURL,
             &card_unfurl_payload("local", &stored.status_id),
             &stored.created_at,
-        )
-        .await;
+        )?);
     }
+    db.batch(statements).await?;
 
     // `preview` carries every column the INSERT wrote, so skip the re-read.
     Ok(preview)

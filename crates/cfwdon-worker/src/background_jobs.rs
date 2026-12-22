@@ -12,7 +12,7 @@ use crate::statuses::{
     find_local_status_by_object_uri, find_status_by_id,
 };
 use crate::time_html::{add_seconds_to_iso_string, now_iso_string};
-use crate::tracked_d1::D1Database;
+use crate::tracked_d1::{D1Database, D1PreparedStatement};
 use cfwdon_core::AppConfig;
 use serde::Deserialize;
 use worker::{Env, Error, Result, console_error, d1::D1Type};
@@ -48,6 +48,19 @@ pub(crate) async fn soft_enqueue_background_job(
     payload_json: &str,
     next_run_at: &str,
 ) -> Result<()> {
+    background_job_statement(db, job_type, payload_json, next_run_at)?
+        .run()
+        .await?;
+    Ok(())
+}
+
+/// Queues a job unless the same one is already waiting or running.
+pub(crate) fn background_job_statement(
+    db: &D1Database,
+    job_type: &str,
+    payload_json: &str,
+    next_run_at: &str,
+) -> Result<D1PreparedStatement> {
     let id = generate_entity_id(16)?;
     let now = now_iso_string()?;
     let bindings = [
@@ -70,10 +83,7 @@ pub(crate) async fn soft_enqueue_background_job(
                AND status IN ('pending', 'running')
          )",
     )
-    .bind_refs(bindings.iter())?
-    .run()
-    .await?;
-    Ok(())
+    .bind_refs(bindings.iter())
 }
 
 #[derive(Deserialize)]
