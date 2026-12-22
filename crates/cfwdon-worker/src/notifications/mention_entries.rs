@@ -34,7 +34,7 @@ fn local_mention_status_row(mention: MentionNotificationRow) -> Option<LocalStat
         application_id: None,
         card_json: None,
         created_at: mention.created_at.clone(),
-        updated_at: None,
+        updated_at: mention.updated_at.clone(),
     })
 }
 

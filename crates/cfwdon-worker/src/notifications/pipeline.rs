@@ -9,12 +9,12 @@ use super::{
     load_dismissed_notification_ids, load_notification_clear_marker, load_notification_policy_row,
     notification_account_matches_filter, notification_api_numeric_id,
     notification_entry_matches_cursor_id, notification_group_key_from_parts,
-    notification_timestamp_sort_token, notification_type_filterable, preload_notification_statuses,
-    push_notification_entry,
+    notification_timestamp_sort_token, notification_type_filterable, push_notification_entry,
 };
 use crate::accounts::find_accounts_by_ids;
 use crate::federation::instance_domain_blocks;
 use crate::identity::{actor_url, remote_account_rest_id};
+use crate::media::find_media_attachments_by_status_ids;
 use crate::responses::MastodonAccountResponse;
 use crate::statuses::{can_view_local_status, find_statuses_by_ids};
 use crate::store::relationship::{
@@ -22,6 +22,7 @@ use crate::store::relationship::{
 };
 use crate::store::remote::{RemoteActorRow, find_remote_actors_by_actor_uris};
 use crate::time_html::timestamp_to_mastodon_iso8601;
+use crate::timelines::{StatusRenderItem, load_viewer_render_context, render_loaded_status_items};
 use crate::tracked_d1::D1Database;
 use cfwdon_core::AppConfig;
 use cfwdon_domain::{LocalAccount, LocalStatus, RemoteStatus};
@@ -415,7 +416,7 @@ pub(crate) fn notification_group_candidates(
         .collect()
 }
 
-/// Phase two: render `candidates` in order with one shared preload.
+/// Phase two: render `candidates` in order, their statuses as one page.
 /// Candidates whose rows have gone since phase one are dropped.
 pub(crate) async fn hydrate_notification_candidates(
     db: &D1Database,
@@ -433,56 +434,86 @@ pub(crate) async fn hydrate_notification_candidates(
             .collect());
     }
 
-    let mut status_ids_to_load = Vec::new();
-    let mut seen_status_ids = HashSet::new();
-    let mut authored_local_statuses = Vec::new();
-    let mut authored_remote_statuses = Vec::new();
-    for candidate in &candidates {
-        match &candidate.source {
+    let status_ids_to_load = candidates
+        .iter()
+        .filter_map(|candidate| match &candidate.source {
             NotificationCandidateSource::ViewerStatusInteraction { status_id }
-            | NotificationCandidateSource::AuthoredLocalStatusById { status_id }
-                if seen_status_ids.insert(status_id.as_str()) =>
-            {
-                status_ids_to_load.push(status_id.clone());
+            | NotificationCandidateSource::AuthoredLocalStatusById { status_id } => {
+                Some(status_id.clone())
             }
-            NotificationCandidateSource::AuthoredLocalStatus(status) => {
-                authored_local_statuses.push(status.as_ref().clone());
-            }
-            NotificationCandidateSource::AuthoredRemoteStatus(status) => {
-                authored_remote_statuses.push(status.as_ref().clone());
-            }
-            _ => {}
-        }
-    }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let local_status_ids = candidates
+        .iter()
+        .filter_map(|candidate| match &candidate.source {
+            NotificationCandidateSource::AuthoredLocalStatus(status) => Some(&status.id),
+            _ => None,
+        })
+        .chain(&status_ids_to_load)
+        .cloned()
+        .collect::<Vec<_>>();
     let local_account_ids = unique_local_actor_ids(candidates.iter());
     let remote_actor_uris = unique_remote_actor_uris(candidates.iter());
-    let (loaded_statuses, accounts_by_id, actors_by_uri) = futures_util::try_join!(
-        find_statuses_by_ids(db, &status_ids_to_load),
-        find_accounts_by_ids(db, &local_account_ids),
-        find_remote_actors_by_actor_uris(db, &remote_actor_uris),
-    )?;
-    let mut local_statuses = loaded_statuses;
-    let loaded_statuses_by_id = local_statuses
+    let (loaded_statuses, media_by_status_id, mut accounts_by_id, actors_by_uri, viewer_context) =
+        futures_util::try_join!(
+            find_statuses_by_ids(db, &status_ids_to_load),
+            find_media_attachments_by_status_ids(db, &local_status_ids),
+            find_accounts_by_ids(db, &local_account_ids),
+            find_remote_actors_by_actor_uris(db, &remote_actor_uris),
+            load_viewer_render_context(db, Some(viewer)),
+        )?;
+    // The viewer wrote the statuses others interact with.
+    accounts_by_id.insert(viewer.id().to_owned(), viewer.clone());
+
+    let mut items = loaded_statuses
         .iter()
-        .map(|status| (status.id.clone(), status.clone()))
-        .collect::<HashMap<_, _>>();
-    local_statuses.extend(authored_local_statuses);
-    let preloads = preload_notification_statuses(
+        .cloned()
+        .map(StatusRenderItem::Local)
+        .collect::<Vec<_>>();
+    items.extend(
+        candidates
+            .iter()
+            .filter_map(|candidate| match &candidate.source {
+                NotificationCandidateSource::AuthoredLocalStatus(status) => {
+                    Some(StatusRenderItem::Local(status.as_ref().clone()))
+                }
+                NotificationCandidateSource::AuthoredRemoteStatus(status) => {
+                    Some(StatusRenderItem::Remote {
+                        actor: actors_by_uri.get(&status.actor_uri)?.clone(),
+                        status: status.as_ref().clone(),
+                    })
+                }
+                _ => None,
+            }),
+    );
+    // One status can cause several notifications.
+    let mut seen_status_ids = HashSet::new();
+    items.retain(|item| seen_status_ids.insert(item.id().to_owned()));
+    let rendered_statuses = render_loaded_status_items(
         db,
         config,
-        viewer,
-        &local_statuses,
-        &authored_remote_statuses,
+        Some(viewer),
+        items,
+        &accounts_by_id,
+        media_by_status_id,
+        viewer_context,
     )
-    .await?;
+    .await?
+    .into_iter()
+    .map(|(_, status_id, value)| (status_id, value))
+    .collect::<HashMap<_, _>>();
     let context = HydrationContext {
         db,
         config,
         viewer,
         accounts_by_id: &accounts_by_id,
         actors_by_uri: &actors_by_uri,
-        loaded_statuses_by_id: &loaded_statuses_by_id,
-        preloads: &preloads,
+        loaded_statuses_by_id: loaded_statuses
+            .iter()
+            .map(|status| (status.id.as_str(), status))
+            .collect(),
+        rendered_statuses: &rendered_statuses,
     };
 
     let rendered = futures_util::future::try_join_all(
@@ -500,8 +531,8 @@ struct HydrationContext<'a> {
     viewer: &'a LocalAccount,
     accounts_by_id: &'a HashMap<String, LocalAccount>,
     actors_by_uri: &'a HashMap<String, RemoteActorRow>,
-    loaded_statuses_by_id: &'a HashMap<String, LocalStatus>,
-    preloads: &'a super::status_preload::NotificationStatusPreloads,
+    loaded_statuses_by_id: HashMap<&'a str, &'a LocalStatus>,
+    rendered_statuses: &'a HashMap<String, serde_json::Value>,
 }
 
 impl HydrationContext<'_> {
@@ -538,24 +569,18 @@ impl HydrationContext<'_> {
         if !can_view_local_status(self.db, status, Some(self.viewer), author).await? {
             return Ok(None);
         }
-        let status_response = self
-            .preloads
-            .build_local_status_response(
-                self.db,
-                self.config,
-                self.viewer,
-                status,
-                author,
-                self.preloads.local_media(&status.id),
-            )
-            .await?;
-        Ok(Some(build_status_notification_entry(
-            id,
-            notification_type,
-            created_at,
-            MastodonAccountResponse::from_account(author, self.config),
-            status_response,
-        )))
+        Ok(self
+            .rendered_statuses
+            .get(&status.id)
+            .map(|status_response| {
+                build_status_notification_entry(
+                    id,
+                    notification_type,
+                    created_at,
+                    MastodonAccountResponse::from_account(author, self.config),
+                    status_response.clone(),
+                )
+            }))
     }
 
     async fn render(&self, candidate: NotificationCandidate) -> Result<Option<NotificationEntry>> {
@@ -570,29 +595,18 @@ impl HydrationContext<'_> {
         match source {
             NotificationCandidateSource::Ready(entry) => Ok(Some(entry)),
             NotificationCandidateSource::ViewerStatusInteraction { status_id } => {
-                let (Some(account), Some(status)) = (
+                let (Some(account), Some(status_response)) = (
                     self.actor_account(actor.as_ref()),
-                    self.loaded_statuses_by_id.get(&status_id),
+                    self.rendered_statuses.get(&status_id),
                 ) else {
                     return Ok(None);
                 };
-                let status_response = self
-                    .preloads
-                    .build_local_status_response(
-                        self.db,
-                        self.config,
-                        self.viewer,
-                        status,
-                        self.viewer,
-                        self.preloads.local_media(&status.id),
-                    )
-                    .await?;
                 Ok(Some(build_status_notification_entry(
                     id,
                     &notification_type,
                     created_at,
                     account,
-                    status_response,
+                    status_response.clone(),
                 )))
             }
             NotificationCandidateSource::AuthoredLocalStatus(status) => {
@@ -606,7 +620,7 @@ impl HydrationContext<'_> {
                 .await
             }
             NotificationCandidateSource::AuthoredLocalStatusById { status_id } => {
-                let Some(status) = self.loaded_statuses_by_id.get(&status_id) else {
+                let Some(status) = self.loaded_statuses_by_id.get(status_id.as_str()) else {
                     return Ok(None);
                 };
                 self.render_authored_local_status(
@@ -619,26 +633,18 @@ impl HydrationContext<'_> {
                 .await
             }
             NotificationCandidateSource::AuthoredRemoteStatus(status) => {
-                let Some(author) = self.actors_by_uri.get(&status.actor_uri) else {
+                let (Some(author), Some(status_response)) = (
+                    self.actors_by_uri.get(&status.actor_uri),
+                    self.rendered_statuses.get(&status.id),
+                ) else {
                     return Ok(None);
                 };
-                let status_response = self
-                    .preloads
-                    .build_remote_status_response(
-                        self.db,
-                        self.config,
-                        self.viewer,
-                        &status,
-                        author,
-                        self.preloads.remote_media(&status.id),
-                    )
-                    .await?;
                 Ok(Some(build_status_notification_entry(
                     id,
                     &notification_type,
                     created_at,
                     MastodonAccountResponse::from_remote_actor(author),
-                    status_response,
+                    status_response.clone(),
                 )))
             }
             NotificationCandidateSource::Account => {

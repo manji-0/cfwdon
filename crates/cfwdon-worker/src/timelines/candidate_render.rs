@@ -35,6 +35,7 @@ use crate::statuses::{
     preload_mention_accounts_from_texts, preload_remote_status_ids_viewer_state,
     preload_status_applications, preload_status_quote_counts, preload_stored_status_mentions,
 };
+use crate::store::media::MediaAttachmentRow;
 use crate::store::remote::{RemoteActorRow, find_remote_actors_by_actor_uris};
 use crate::store::statuses::{StatusCountsPreload, preload_status_counts_for_remote_rows};
 use crate::tracked_d1::D1Database;
@@ -565,6 +566,22 @@ pub(crate) enum StatusRenderItem {
     },
 }
 
+impl StatusRenderItem {
+    pub(crate) fn id(&self) -> &str {
+        match self {
+            Self::Local(status) => &status.id,
+            Self::Remote { status, .. } => &status.id,
+        }
+    }
+
+    pub(crate) fn published_at(&self) -> &str {
+        match self {
+            Self::Local(status) => &status.created_at,
+            Self::Remote { status, .. } => &status.published_at,
+        }
+    }
+}
+
 /// Render `items` in order with the timeline's batched preloads, so a thread
 /// costs a fixed number of D1 rounds instead of a full status build per node.
 pub(crate) async fn render_status_items(
@@ -573,6 +590,18 @@ pub(crate) async fn render_status_items(
     viewer: Option<&LocalAccount>,
     items: Vec<StatusRenderItem>,
 ) -> Result<Vec<serde_json::Value>> {
+    let entries = render_status_item_entries(db, config, viewer, items).await?;
+    Ok(entries.into_iter().map(|(_, _, value)| value).collect())
+}
+
+/// [`render_status_items`] with each status's publication time and id. A local
+/// status whose author is gone is left out.
+pub(crate) async fn render_status_item_entries(
+    db: &D1Database,
+    config: &AppConfig,
+    viewer: Option<&LocalAccount>,
+    items: Vec<StatusRenderItem>,
+) -> Result<Vec<TimelineEntry>> {
     if items.is_empty() {
         return Ok(Vec::new());
     }
@@ -583,53 +612,84 @@ pub(crate) async fn render_status_items(
             StatusRenderItem::Remote { .. } => None,
         })
         .collect::<Vec<_>>();
-    let ((local_accounts_by_id, mut media_by_status_id), viewer_preload) = futures_util::try_join!(
+    let ((local_accounts_by_id, media_by_status_id), viewer_context) = futures_util::try_join!(
         preload_local_timeline_rows_from_status_refs(db, &local_status_refs),
-        async {
-            let Some(viewer) = viewer else {
-                return Ok::<_, Error>(None);
-            };
-            let caps = load_account_capabilities(db, viewer.id()).await?;
-            let filter_matcher = if caps.has_filters {
-                load_account_filter_matcher(db, viewer.id()).await?
-            } else {
-                AccountFilterMatcher::default()
-            };
-            Ok(Some((filter_matcher, caps.has_thread_mutes)))
-        },
+        load_viewer_render_context(db, viewer),
     )?;
-    let candidates = items
-        .into_iter()
-        .map(|item| match item {
-            StatusRenderItem::Local(status) => PublicTimelineCandidateEntry {
-                timestamp: status.created_at.clone(),
-                id: status.id.clone(),
-                candidate: PublicTimelineCandidate::Local {
-                    media: media_by_status_id.remove(&status.id).unwrap_or_default(),
-                    status,
-                },
-            },
-            StatusRenderItem::Remote { status, actor } => PublicTimelineCandidateEntry {
-                timestamp: status.published_at.clone(),
-                id: status.id.clone(),
-                candidate: PublicTimelineCandidate::Remote { status, actor },
-            },
-        })
-        .collect::<Vec<_>>();
-    let (filter_matcher, has_thread_mutes) = match viewer_preload {
-        Some((filter_matcher, has_thread_mutes)) => (Some(filter_matcher), Some(has_thread_mutes)),
-        None => (None, None),
-    };
-    let entries = timeline_entries_from_candidates(
+    render_loaded_status_items(
         db,
         config,
         viewer,
-        filter_matcher.as_ref(),
+        items,
         &local_accounts_by_id,
+        media_by_status_id,
+        viewer_context,
+    )
+    .await
+}
+
+/// The viewer's filters and thread-mute flag; both `None` when signed out.
+#[derive(Default)]
+pub(crate) struct ViewerRenderContext {
+    filter_matcher: Option<AccountFilterMatcher>,
+    has_thread_mutes: Option<bool>,
+}
+
+pub(crate) async fn load_viewer_render_context(
+    db: &D1Database,
+    viewer: Option<&LocalAccount>,
+) -> Result<ViewerRenderContext> {
+    let Some(viewer) = viewer else {
+        return Ok(ViewerRenderContext::default());
+    };
+    let caps = load_account_capabilities(db, viewer.id()).await?;
+    let filter_matcher = if caps.has_filters {
+        load_account_filter_matcher(db, viewer.id()).await?
+    } else {
+        AccountFilterMatcher::default()
+    };
+    Ok(ViewerRenderContext {
+        filter_matcher: Some(filter_matcher),
+        has_thread_mutes: Some(caps.has_thread_mutes),
+    })
+}
+
+/// [`render_status_item_entries`] for a caller that loaded the authors, media
+/// and viewer context along with the items, which saves their round.
+pub(crate) async fn render_loaded_status_items(
+    db: &D1Database,
+    config: &AppConfig,
+    viewer: Option<&LocalAccount>,
+    items: Vec<StatusRenderItem>,
+    local_accounts_by_id: &HashMap<String, LocalAccount>,
+    mut media_by_status_id: HashMap<String, Vec<MediaAttachmentRow>>,
+    viewer_context: ViewerRenderContext,
+) -> Result<Vec<TimelineEntry>> {
+    let candidates = items
+        .into_iter()
+        .map(|item| PublicTimelineCandidateEntry {
+            timestamp: item.published_at().to_owned(),
+            id: item.id().to_owned(),
+            candidate: match item {
+                StatusRenderItem::Local(status) => PublicTimelineCandidate::Local {
+                    media: media_by_status_id.remove(&status.id).unwrap_or_default(),
+                    status,
+                },
+                StatusRenderItem::Remote { status, actor } => {
+                    PublicTimelineCandidate::Remote { status, actor }
+                }
+            },
+        })
+        .collect::<Vec<_>>();
+    timeline_entries_from_candidates(
+        db,
+        config,
+        viewer,
+        viewer_context.filter_matcher.as_ref(),
+        local_accounts_by_id,
         candidates,
         false,
-        has_thread_mutes,
+        viewer_context.has_thread_mutes,
     )
-    .await?;
-    Ok(entries.into_iter().map(|(_, _, value)| value).collect())
+    .await
 }

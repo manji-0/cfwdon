@@ -8,7 +8,7 @@ use crate::notifications::{
     push_notification_entry,
 };
 use crate::remote::remote_status_from_record;
-use crate::responses::{MastodonAccountResponse, MastodonStatusResponse};
+use crate::responses::MastodonAccountResponse;
 use crate::tracked_d1::D1Database;
 use cfwdon_core::AppConfig;
 use cfwdon_domain::{LocalAccount, RemoteStatus, RemoteStatusRecord};
@@ -42,14 +42,12 @@ fn remote_status_notification_row(status: &RemoteStatusNotificationRow) -> Optio
     .ok()
 }
 
-pub(crate) use super::status_preload::preload_notification_statuses;
-
 pub(crate) fn build_status_notification_entry(
     id: String,
     notification_type: &str,
     created_at: String,
     account: MastodonAccountResponse,
-    status: MastodonStatusResponse,
+    status: serde_json::Value,
 ) -> NotificationEntry {
     let mut entries = Vec::new();
     push_notification_entry(
@@ -60,13 +58,15 @@ pub(crate) fn build_status_notification_entry(
             notification_type: notification_type.to_owned(),
             created_at,
             account,
-            status: Some(status),
+            status: None,
             report: None,
         },
     );
-    entries
+    let mut entry = entries
         .pop()
-        .expect("status notification entry is pushed before it is returned")
+        .expect("status notification entry is pushed before it is returned");
+    entry.value["status"] = status;
+    entry
 }
 
 pub(crate) async fn collect_status_notification_candidates(

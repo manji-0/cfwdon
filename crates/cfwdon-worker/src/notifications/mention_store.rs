@@ -24,6 +24,7 @@ pub(crate) struct MentionNotificationRow {
     #[serde(default = "crate::statuses::default_quote_state")]
     pub(crate) quote_state: String,
     pub(crate) created_at: String,
+    pub(crate) updated_at: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -68,7 +69,7 @@ pub(crate) async fn list_local_mention_notifications_for_account(
     bindings.extend(bounds.bindings());
     let result = db
         .prepare(format!(
-            "SELECT s.id, s.account_id, s.ap_id, s.in_reply_to_id, s.quote_of_uri, s.content_html, s.text_content, s.spoiler_text, s.visibility, s.sensitive, s.language, s.quote_state, s.created_at
+            "SELECT s.id, s.account_id, s.ap_id, s.in_reply_to_id, s.quote_of_uri, s.content_html, s.text_content, s.spoiler_text, s.visibility, s.sensitive, s.language, s.quote_state, s.created_at, s.updated_at
              FROM status_mentions m
              CROSS JOIN statuses s ON s.id = m.status_id
              WHERE m.account_id = ?1
