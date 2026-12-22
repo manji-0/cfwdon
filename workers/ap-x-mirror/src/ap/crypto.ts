@@ -79,10 +79,6 @@ export async function verifyRsaSha256(
   }
 }
 
-export function nowHttpDate(): string {
-  return new Date().toUTCString();
-}
-
 export function parseHttpDateMs(value: string): number | null {
   const ms = Date.parse(value);
   return Number.isFinite(ms) ? ms : null;

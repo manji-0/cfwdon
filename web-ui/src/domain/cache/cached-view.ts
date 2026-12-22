@@ -14,8 +14,6 @@ export const CachedView = {
 
   present: <T>(value: T): PresentView<T> => ({ kind: "Present", value }),
 
-  isPresent: <T>(view: CachedView<T>) => view.kind === "Present",
-
   isAbsent: <T>(view: CachedView<T>) => view.kind === "Absent",
 
   map: <T>(view: CachedView<T>, update: (value: T) => T): CachedView<T> => {

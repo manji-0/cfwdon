@@ -264,9 +264,6 @@ export const AppRoute = {
     }
   },
 
-  toSearchParams: (query: string, type: SearchType = "all"): URLSearchParams =>
-    searchParams(query, type),
-
   toLink: (route: AppRoute): AppLinkTarget => {
     switch (route.kind) {
       case "Home":
@@ -347,11 +344,6 @@ export const AppRoute = {
       normalized === `profile/${selfAccountId}` ||
       normalized.startsWith(`profile/${selfAccountId}/`)
     );
-  },
-
-  isLocalPublicTimeline: (pathname: string): boolean => {
-    const route = AppRoute.fromPathname(pathname);
-    return route.kind === "PublicTimeline" && route.local;
   },
 
   label: (route: AppRoute): string => {
