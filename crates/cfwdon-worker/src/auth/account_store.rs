@@ -204,15 +204,6 @@ pub(crate) enum AccountLookup {
     IncludingPending,
 }
 
-impl AccountLookup {
-    fn approval_filter(self) -> String {
-        match self {
-            Self::Approved => format!(" AND {APPROVED_ONLY}"),
-            Self::IncludingPending => String::new(),
-        }
-    }
-}
-
 /// The columns an account lookup may key on. `access_email` is not one: an
 /// e-mail resolves to an account only through
 /// `find_credential_account_by_email`, which returns the approval with it.
@@ -238,7 +229,10 @@ async fn find_account_where(
     lookup: AccountLookup,
 ) -> Result<Option<LocalAccount>> {
     let column = key.column();
-    let approval_filter = lookup.approval_filter();
+    let approval_filter = match lookup {
+        AccountLookup::Approved => format!(" AND {APPROVED_ONLY}"),
+        AccountLookup::IncludingPending => String::new(),
+    };
     let row = db
         .prepare(format!(
             "{ACCOUNT_SELECT}
@@ -251,18 +245,17 @@ async fn find_account_where(
     Ok(row.map(LocalAccount::from_record))
 }
 
-/// The authors of the local statuses in `status_ids`. For a batch that also
-/// reads the statuses.
-pub(crate) fn status_authors_statement(
+/// The approved authors of the local statuses in `status_ids`; a pending author
+/// is not found. For a batch that also reads the statuses.
+pub(crate) fn approved_status_authors_statement(
     db: &D1Database,
     status_ids: &IdSet,
-    lookup: AccountLookup,
 ) -> Result<D1PreparedStatement> {
     db.prepare(format!(
         "{ACCOUNT_SELECT}
-         WHERE id IN (SELECT account_id FROM statuses WHERE id {}){}",
-        status_ids.predicate,
-        lookup.approval_filter()
+         WHERE id IN (SELECT account_id FROM statuses WHERE id {})
+           AND {APPROVED_ONLY}",
+        status_ids.predicate
     ))
     .bind_refs(&D1Type::Text(&status_ids.binding))
 }

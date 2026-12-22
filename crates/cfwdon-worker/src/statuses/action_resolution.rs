@@ -3,7 +3,7 @@ use super::{
     find_authored_local_status, find_authored_local_statuses, find_local_status_by_object_uri,
     find_remote_statuses_with_actors_by_ids,
 };
-use crate::auth::{AccountLookup, find_authenticated_local_account};
+use crate::auth::find_authenticated_local_account;
 use crate::db_session::bind_request_d1;
 use crate::remote::{
     find_remote_status_by_id, find_remote_status_by_url_or_object_uri, resolve_remote_status_by_url,
@@ -305,7 +305,7 @@ where
         .filter_map(|entry| remote_status_id(entry).map(str::to_owned))
         .collect::<Vec<_>>();
     let (local_statuses, remote_statuses) = futures_util::try_join!(
-        find_authored_local_statuses(db, &local_status_ids, AccountLookup::Approved),
+        find_authored_local_statuses(db, &local_status_ids),
         find_remote_statuses_with_actors_by_ids(db, &remote_status_ids),
     )?;
     // Visibility checks run concurrently; rendering is one batched pass below.

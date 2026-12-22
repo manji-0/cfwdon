@@ -7,8 +7,7 @@ use super::{
 };
 use crate::app_cache::load_account_capabilities;
 use crate::auth::{
-    AccountLookup, LocalApiAuthentication, authenticate_local_api_request,
-    pending_approval_response,
+    LocalApiAuthentication, authenticate_local_api_request, pending_approval_response,
 };
 use crate::db_session::{open_bound_request_session, with_d1_bookmark};
 use crate::filters::{AccountFilterMatcher, load_account_filter_matcher};
@@ -203,7 +202,7 @@ async fn visible_candidates_from_rows(
     }
 
     let (local_statuses, remote_statuses) = futures_util::try_join!(
-        find_authored_local_statuses(db, &local_candidate_ids, AccountLookup::IncludingPending),
+        find_authored_local_statuses(db, &local_candidate_ids),
         find_remote_statuses_with_actors_by_ids(db, &remote_candidate_ids),
     )?;
     let muted_local_status_ids = muted_local_timeline_status_ids(
