@@ -285,7 +285,7 @@ The time is the fastest of three or more runs with `DELAY=5 just query-count`, w
 
 Rows written did not change. The home and list pages read 60 and 82 more rows, because the batch finds the authors through the statuses instead of by id.
 
-`SCENARIO=parity just query-count` printed the same responses and stored rows for both builds.
+`SCENARIO=parity just query-count` printed the same responses and stored rows for both builds, with one intended difference. A poll now reaches followers as a `Question` with its options. Before, the followers' delivery was built before the poll was stored, so it went out as a plain `Note`; only the remote accounts the post mentioned got the `Question`.
 
 Not done: sending the queries of one concurrent round as a batch. Locally those queries finish about 1 ms apart, and nobody has measured whether the deployed D1 does the same.
 

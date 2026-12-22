@@ -91,6 +91,7 @@ await measure("bookmarks(20)", "alice", "GET", "/api/v1/bookmarks?limit=20");
 await measure("favourites(20)", "alice", "GET", "/api/v1/favourites?limit=20");
 await measure("conversations", "alice", "GET", "/api/v1/conversations");
 await measure("POST status(tag+mention)", "alice", "POST", "/api/v1/statuses", { status: "hello #qctag @qcbob" });
+await measure("POST status(link)", "alice", "POST", "/api/v1/statuses", { status: "see https://example.com/page" });
 await measure("POST favourite", "alice", "POST", `/api/v1/statuses/${target}/favourite`);
 await measure("POST unfavourite", "alice", "POST", `/api/v1/statuses/${target}/unfavourite`);
 shape("reblog", await measure("POST reblog", "alice", "POST", `/api/v1/statuses/${target}/reblog`));

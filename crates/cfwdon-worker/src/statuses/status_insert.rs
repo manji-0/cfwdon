@@ -6,6 +6,7 @@ use crate::background_jobs::{JOB_CARD_UNFURL, card_unfurl_payload, soft_enqueue_
 use crate::delivery::create_activity_statements;
 use crate::id_utils::generate_entity_id;
 use crate::identity::actor_url;
+use crate::store::local_polls::{NewStatusPoll, StatusPollOptionRow, StatusPollRow};
 use crate::tags::new_status_hashtag_statements;
 use crate::time_html::{add_seconds_to_iso_string, now_iso_string, render_status_html};
 use crate::tracked_d1::{D1Database, D1PreparedStatement};
@@ -71,13 +72,17 @@ pub(crate) async fn insert_status(
 
     let preview = LocalStatus::try_from_record(stored.to_record())
         .map_err(|error| worker::Error::RustError(error.to_string()))?;
+    let poll = draft
+        .poll()
+        .map(|poll| new_status_poll(&stored.status_id, poll, &stored.created_at))
+        .transpose()?;
     let (deliveries, mentions) = futures_util::try_join!(
         async {
             // Media posts queue their Create once the media is attached.
             if defer_outbox {
                 Ok(Vec::new())
             } else {
-                create_activity_statements(db, config, account, &preview, &[]).await
+                create_activity_statements(db, config, account, &preview, &[], poll.as_ref()).await
             }
         },
         new_status_mention_statements(
@@ -99,13 +104,8 @@ pub(crate) async fn insert_status(
         &stored.text_content,
     )?);
     statements.extend(mentions);
-    if let Some(poll) = draft.poll() {
-        statements.extend(status_poll_statements(
-            db,
-            &stored.status_id,
-            poll,
-            &stored.created_at,
-        )?);
+    if let Some(poll) = &poll {
+        statements.extend(status_poll_statements(db, poll, &stored.created_at)?);
     }
     db.batch(statements).await?;
 
@@ -369,20 +369,38 @@ pub(crate) async fn insert_status_poll(
     poll: &PollDraft,
     created_at: &str,
 ) -> Result<()> {
-    db.batch(status_poll_statements(db, status_id, poll, created_at)?)
+    let poll = new_status_poll(status_id, poll, created_at)?;
+    db.batch(status_poll_statements(db, &poll, created_at)?)
         .await?;
     Ok(())
 }
 
+fn new_status_poll(status_id: &str, poll: &PollDraft, created_at: &str) -> Result<NewStatusPoll> {
+    Ok(NewStatusPoll {
+        row: StatusPollRow {
+            id: generate_entity_id(16)?,
+            status_id: status_id.to_owned(),
+            multiple: i32::from(poll.multiple()),
+            hide_totals: i32::from(poll.hide_totals()),
+            expires_at: add_seconds_to_iso_string(created_at, poll.expires_in_seconds())?,
+        },
+        options: poll
+            .options()
+            .iter()
+            .map(|title| StatusPollOptionRow {
+                title: title.clone(),
+                votes_count: 0,
+            })
+            .collect(),
+    })
+}
+
 fn status_poll_statements(
     db: &D1Database,
-    status_id: &str,
-    poll: &PollDraft,
+    poll: &NewStatusPoll,
     created_at: &str,
 ) -> Result<Vec<D1PreparedStatement>> {
-    let poll_id = generate_entity_id(16)?;
-    let expires_at = add_seconds_to_iso_string(created_at, poll.expires_in_seconds())?;
-    let bindings = status_poll_insert_bindings(&poll_id, status_id, poll, &expires_at, created_at);
+    let bindings = status_poll_insert_bindings(&poll.row, created_at);
     let mut statements = vec![
         db.prepare(
             "INSERT INTO status_polls (
@@ -408,9 +426,10 @@ fn status_poll_statements(
         .bind_refs(bindings.iter())?,
     ];
 
-    for (position, option) in poll.options().iter().enumerate() {
+    for (position, option) in poll.options.iter().enumerate() {
         let option_id = generate_entity_id(16)?;
-        let bindings = status_poll_option_insert_bindings(&option_id, &poll_id, option, position);
+        let bindings =
+            status_poll_option_insert_bindings(&option_id, &poll.row.id, &option.title, position);
         statements.push(
             db.prepare(
                 "INSERT INTO status_poll_options (
@@ -437,18 +456,15 @@ fn status_poll_statements(
 }
 
 fn status_poll_insert_bindings<'a>(
-    poll_id: &'a str,
-    status_id: &'a str,
-    poll: &'a PollDraft,
-    expires_at: &'a str,
+    poll: &'a StatusPollRow,
     created_at: &'a str,
 ) -> [D1Type<'a>; 6] {
     [
-        D1Type::Text(poll_id),
-        D1Type::Text(status_id),
-        D1Type::Integer(if poll.multiple() { 1 } else { 0 }),
-        D1Type::Integer(if poll.hide_totals() { 1 } else { 0 }),
-        D1Type::Text(expires_at),
+        D1Type::Text(&poll.id),
+        D1Type::Text(&poll.status_id),
+        D1Type::Integer(poll.multiple),
+        D1Type::Integer(poll.hide_totals),
+        D1Type::Text(&poll.expires_at),
         D1Type::Text(created_at),
     ]
 }
@@ -653,20 +669,14 @@ mod tests {
 
     #[test]
     fn status_poll_insert_bindings_keep_sql_slot_order_stable() {
-        let poll = PollDraft::try_new(
-            vec!["first".to_owned(), "second".to_owned()],
-            300,
-            true,
-            false,
-        )
-        .expect("poll draft");
-        let bindings = status_poll_insert_bindings(
-            "poll-1",
-            "status-1",
-            &poll,
-            "2026-01-02T03:09:05.000Z",
-            "2026-01-02T03:04:05.000Z",
-        );
+        let poll = StatusPollRow {
+            id: "poll-1".to_owned(),
+            status_id: "status-1".to_owned(),
+            multiple: 1,
+            hide_totals: 0,
+            expires_at: "2026-01-02T03:09:05.000Z".to_owned(),
+        };
+        let bindings = status_poll_insert_bindings(&poll, "2026-01-02T03:04:05.000Z");
 
         assert!(matches!(bindings[0], D1Type::Text("poll-1")));
         assert!(matches!(bindings[1], D1Type::Text("status-1")));

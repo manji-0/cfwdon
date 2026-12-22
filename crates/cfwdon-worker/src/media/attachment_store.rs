@@ -430,7 +430,7 @@ pub(crate) async fn attach_media_and_enqueue_outbox(
     bindings.push(D1Type::Integer(media.len() as i32));
     let attach_statement = db.prepare(sql).bind_refs(bindings.iter())?;
 
-    let deliveries = create_activity_statements(db, config, account, status, media).await?;
+    let deliveries = create_activity_statements(db, config, account, status, media, None).await?;
 
     let attach_result = attach_statement.run().await?;
     if !d1_result_did_change(&attach_result)? {

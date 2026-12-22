@@ -18,6 +18,12 @@ pub(crate) struct StatusPollOptionRow {
     pub(crate) votes_count: i64,
 }
 
+/// A poll whose rows are not stored yet.
+pub(crate) struct NewStatusPoll {
+    pub(crate) row: StatusPollRow,
+    pub(crate) options: Vec<StatusPollOptionRow>,
+}
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct PollVoteTargetRow {
     pub(crate) poll_id: String,

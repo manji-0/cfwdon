@@ -89,6 +89,10 @@ made.toremote = await post("reply to remote", "bob", { status: "reply to remote"
 made.tomention = await post("remote mention", "bob", { status: "hi @rita@remote.example @qcalice @nobody" });
 made.quote = await post("quote", "carol", { status: "quoting", quoted_status_id: made.public.id });
 made.quoteremote = await post("quote remote", "bob", { status: "quoting remote", quoted_status_id: "remote-plain" });
+const poll = { options: ["a", "b"], expires_in: 3600 };
+made.pollremote = await post("poll to remote", "bob", { status: "@rita@remote.example which", poll });
+made.polldirect = await post("direct poll to remote", "bob", { status: "@rita@remote.example which", visibility: "direct", poll });
+made.quotemention = await post("quote to remote", "carol", { status: "@rita@remote.example look", quoted_status_id: made.public.id });
 made.own = await post("own", "alice", { status: "mine :smile:" });
 made.directremote = await post("direct remote", "alice", { status: "@rita@remote.example psst", visibility: "direct" });
 await post("keyed", "alice", { status: "once" }, { "Idempotency-Key": "k1" });

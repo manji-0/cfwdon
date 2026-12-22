@@ -7,8 +7,10 @@ use crate::domain_blocks::{
     filter_delivery_inboxes_for_domain_blocks, list_delivery_blocked_domains,
 };
 use crate::identity::actor_url;
+use crate::local_polls::apply_activitypub_poll_fields;
 use crate::relationship::load_remote_actor_delivery_inbox;
 use crate::statuses::status_has_active_quote;
+use crate::store::local_polls::NewStatusPoll;
 use crate::store::media::MediaAttachmentRow;
 use crate::time_html::activitypub_datetime_string;
 use crate::tracked_d1::{D1Database, D1PreparedStatement};
@@ -139,15 +141,21 @@ async fn remote_direct_delivery_inboxes(
 /// the status is direct, and one per inbox of the remote actors it addresses
 /// (mentions, reply parent). The rows refer to the status, so it is stored first.
 /// `attachments` is what the note carries; the media rows may not be attached yet.
+/// `new_poll` is the poll stored in the same batch, which the note builder cannot
+/// read; a poll that is already stored needs no mention here.
 pub(crate) async fn create_activity_statements(
     db: &D1Database,
     config: &AppConfig,
     account: &LocalAccount,
     status: &LocalStatus,
     attachments: &[MediaAttachmentRow],
+    new_poll: Option<&NewStatusPoll>,
 ) -> Result<Vec<D1PreparedStatement>> {
-    let note =
+    let mut note =
         build_activitypub_note(db, config, account, status, false, Some(attachments)).await?;
+    if let Some(poll) = new_poll {
+        apply_activitypub_poll_fields(&mut note, &poll.row, &poll.options, 0, false);
+    }
     let note_id = note
         .get("id")
         .and_then(serde_json::Value::as_str)
