@@ -9,7 +9,8 @@ use crate::remote::remote_status_from_record;
 use crate::tracked_d1::D1Database;
 use cfwdon_core::AppConfig;
 use cfwdon_domain::{
-    LocalAccount, LocalStatus, QuoteState, RemoteStatus, RemoteStatusRecord, Visibility,
+    LocalAccount, LocalStatus, QuoteApprovalPolicy, QuoteState, RemoteStatus, RemoteStatusRecord,
+    Visibility,
 };
 use worker::Result;
 fn local_mention_status_row(mention: MentionNotificationRow) -> Option<LocalStatus> {
@@ -29,7 +30,10 @@ fn local_mention_status_row(mention: MentionNotificationRow) -> Option<LocalStat
         visibility,
         sensitive: mention.sensitive != 0,
         language: mention.language,
-        quote_approval_policy: None,
+        quote_approval_policy: mention
+            .quote_approval_policy
+            .as_deref()
+            .and_then(|policy| QuoteApprovalPolicy::parse(policy).ok()),
         quote_state,
         application_id: None,
         card_json: None,

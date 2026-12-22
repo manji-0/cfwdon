@@ -405,7 +405,7 @@ async fn list_local_status_quotes_by_uri(
     limit: u32,
 ) -> Result<Vec<LocalStatus>> {
     let (sql, bindings) = status_quotes_list_sql(
-        "SELECT id, account_id, ap_id, in_reply_to_id, boost_of_uri, quote_of_uri, content_html, text_content, spoiler_text, visibility, sensitive, language, quote_state, created_at
+        "SELECT id, account_id, ap_id, in_reply_to_id, boost_of_uri, quote_of_uri, content_html, text_content, spoiler_text, visibility, sensitive, language, quote_approval_policy, quote_state, created_at
              FROM statuses
              WHERE quote_of_uri = ?1
                AND quote_state = 'accepted'",

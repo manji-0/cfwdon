@@ -1,4 +1,4 @@
-use super::LocalAccount;
+use super::{LocalAccount, LocalStatusViewerStatePreload};
 use crate::identity::actor_url;
 use crate::relationship::is_local_follower_authorized;
 use crate::responses::MastodonStatusResponse;
@@ -167,6 +167,7 @@ pub(crate) async fn build_local_quote_approval(
     status: &LocalStatus,
     viewer: Option<&LocalAccount>,
     owner: &LocalAccount,
+    viewer_state_preload: Option<&LocalStatusViewerStatePreload>,
 ) -> Result<serde_json::Value> {
     let policy = effective_local_quote_approval_policy(status);
     let automatic = match policy {
@@ -183,11 +184,11 @@ pub(crate) async fn build_local_quote_approval(
             {
                 "automatic"
             } else if let Some(viewer) = viewer {
-                if is_local_follower_authorized(db, viewer.id(), owner.id()).await? {
-                    "automatic"
-                } else {
-                    "denied"
-                }
+                let follows = match viewer_state_preload {
+                    Some(preload) => preload.follows_quote_owner(owner.id()),
+                    None => is_local_follower_authorized(db, viewer.id(), owner.id()).await?,
+                };
+                if follows { "automatic" } else { "denied" }
             } else {
                 "denied"
             }

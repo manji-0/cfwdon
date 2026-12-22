@@ -146,7 +146,7 @@ async fn list_local_quote_statuses_for_remote_object_uri(
     let bindings = [D1Type::Text(quote_of_uri)];
     let result = db
         .prepare(
-            "SELECT id, account_id, ap_id, in_reply_to_id, boost_of_uri, quote_of_uri, content_html, text_content, spoiler_text, visibility, sensitive, language, quote_state, created_at
+            "SELECT id, account_id, ap_id, in_reply_to_id, boost_of_uri, quote_of_uri, content_html, text_content, spoiler_text, visibility, sensitive, language, quote_approval_policy, quote_state, created_at
              FROM statuses
              WHERE quote_of_uri = ?1
                AND quote_state != 'revoked'",

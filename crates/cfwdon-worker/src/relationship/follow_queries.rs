@@ -1,4 +1,6 @@
-use crate::db_utils::{d1_results, sql_placeholders, unique_ordered_refs};
+use crate::db_utils::{
+    d1_results, json_string_array, sql_in_json_each, sql_placeholders, unique_ordered_refs,
+};
 use crate::store::relationship::{FollowerTargetRow, UsernameRow};
 use crate::store::remote::RemoteActorRow;
 use crate::tracked_d1::D1Database;
@@ -202,6 +204,39 @@ pub(crate) async fn first_local_follower_for_remote_actor(
         .await?
         .into_iter()
         .next())
+}
+
+/// Which of `owner_account_ids` the viewer follows.
+pub(crate) async fn list_followed_local_account_ids(
+    db: &D1Database,
+    viewer_account_id: &str,
+    owner_account_ids: &[String],
+) -> Result<HashSet<String>> {
+    #[derive(Deserialize)]
+    struct FollowedRow {
+        target_account_id: String,
+    }
+
+    let owner_ids_json = json_string_array(owner_account_ids);
+    let result = db
+        .prepare(format!(
+            "SELECT target_account_id
+             FROM follows
+             WHERE follower_account_id = ?1
+               AND target_account_id {}
+               AND state = 'accepted'",
+            sql_in_json_each(2)
+        ))
+        .bind_refs(&[
+            D1Type::Text(viewer_account_id),
+            D1Type::Text(&owner_ids_json),
+        ])?
+        .all()
+        .await?;
+    Ok(d1_results::<FollowedRow>(&result)?
+        .into_iter()
+        .map(|row| row.target_account_id)
+        .collect())
 }
 
 pub(crate) async fn is_local_follower_authorized(

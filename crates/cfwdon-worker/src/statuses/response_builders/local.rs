@@ -315,7 +315,8 @@ async fn load_local_status_response_details(
     } else {
         None
     };
-    let quote_approval = Some(build_local_quote_approval(db, status, viewer, account).await?);
+    let quote_approval =
+        Some(build_local_quote_approval(db, status, viewer, account, viewer_state_preload).await?);
     let quote = if include_quote {
         super::quote_embed::build_quoted_status_value(
             db,

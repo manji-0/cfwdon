@@ -13,11 +13,12 @@ use crate::custom_emojis::config_with_resolved_custom_emojis;
 use crate::db_utils::{count_rows, d1_results, json_string_array, sql_in_json_each};
 use crate::local_polls::{MastodonPollResponsePreload, load_mastodon_poll_response};
 use crate::oauth_apps::{find_oauth_app_by_id, find_oauth_apps_by_ids};
+use crate::relationship::list_followed_local_account_ids;
 use crate::store::relationship::list_active_muted_actor_uris;
 use crate::store::remote::RemoteActorRow;
 use crate::tracked_d1::D1Database;
 use cfwdon_core::AppConfig;
-use cfwdon_domain::{LocalStatus, RemoteStatus};
+use cfwdon_domain::{LocalStatus, QuoteApprovalPolicy, RemoteStatus};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use worker::{Result, d1::D1Type};
@@ -232,6 +233,9 @@ pub(crate) struct LocalStatusViewerStatePreload {
     pinned_status_ids: HashSet<String>,
     muted_status_ids: HashSet<String>,
     has_thread_mutes: bool,
+    /// Authors the viewer follows, among those whose posts only followers may
+    /// quote.
+    followed_quote_owner_ids: HashSet<String>,
 }
 
 impl LocalStatusViewerStatePreload {
@@ -246,6 +250,12 @@ impl LocalStatusViewerStatePreload {
         self.pinned_status_ids.extend(other.pinned_status_ids);
         self.muted_status_ids.extend(other.muted_status_ids);
         self.has_thread_mutes |= other.has_thread_mutes;
+        self.followed_quote_owner_ids
+            .extend(other.followed_quote_owner_ids);
+    }
+
+    pub(crate) fn follows_quote_owner(&self, owner_account_id: &str) -> bool {
+        self.followed_quote_owner_ids.contains(owner_account_id)
     }
 
     fn favourited(&self, status: &LocalStatus) -> bool {
@@ -453,6 +463,29 @@ async fn load_viewer_pinned_status_ids(
         .collect())
 }
 
+/// The authors in `statuses` that the viewer follows and whose post only
+/// followers may quote. Pages without such a post by someone else ask nothing.
+async fn load_followed_quote_owner_ids(
+    db: &D1Database,
+    viewer_account_id: &str,
+    statuses: &[&LocalStatus],
+) -> Result<HashSet<String>> {
+    let owner_ids = statuses
+        .iter()
+        .filter(|status| {
+            status.account_id != viewer_account_id
+                && status.effective_quote_approval_policy() == QuoteApprovalPolicy::Followers
+        })
+        .map(|status| status.account_id.clone())
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    if owner_ids.is_empty() {
+        return Ok(HashSet::new());
+    }
+    list_followed_local_account_ids(db, viewer_account_id, &owner_ids).await
+}
+
 pub(crate) async fn preload_local_status_viewer_state(
     db: &D1Database,
     account_id: &str,
@@ -479,6 +512,7 @@ pub(crate) async fn preload_local_status_viewer_state(
         bookmarked_target_uris,
         pinned_status_ids,
         has_thread_mutes,
+        followed_quote_owner_ids,
     ) = futures_util::try_join!(
         load_viewer_target_uri_set(db, "favourites", account_id, &target_uris,),
         load_viewer_target_uri_set(db, "reblogs", account_id, &target_uris),
@@ -496,6 +530,7 @@ pub(crate) async fn preload_local_status_viewer_state(
                 None => Ok(caps.has_thread_mutes),
             }
         },
+        load_followed_quote_owner_ids(db, account_id, statuses),
     )?;
     let muted_status_ids = if has_thread_mutes {
         local_status_ids_thread_muted_by(db, account_id, statuses).await?
@@ -510,6 +545,7 @@ pub(crate) async fn preload_local_status_viewer_state(
         pinned_status_ids,
         muted_status_ids,
         has_thread_mutes,
+        followed_quote_owner_ids,
     })
 }
 
@@ -755,6 +791,7 @@ mod tests {
             pinned_status_ids: HashSet::from(["status-1".to_owned()]),
             muted_status_ids: HashSet::new(),
             has_thread_mutes: false,
+            followed_quote_owner_ids: HashSet::new(),
         };
 
         let state =
@@ -786,6 +823,7 @@ mod tests {
             pinned_status_ids: HashSet::new(),
             muted_status_ids: HashSet::from(["status-1".to_owned()]),
             has_thread_mutes: true,
+            followed_quote_owner_ids: HashSet::new(),
         };
 
         let state =

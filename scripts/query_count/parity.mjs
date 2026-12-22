@@ -93,6 +93,13 @@ const poll = { options: ["a", "b"], expires_in: 3600 };
 made.pollremote = await post("poll to remote", "bob", { status: "@rita@remote.example which", poll });
 made.polldirect = await post("direct poll to remote", "bob", { status: "@rita@remote.example which", visibility: "direct", poll });
 made.quotemention = await post("quote to remote", "carol", { status: "@rita@remote.example look", quoted_status_id: made.public.id });
+for (const [name, body] of [["followers", {}], ["nobody", {}], ["followers quoting", { quoted_status_id: made.public.id }]]) {
+  const quote_approval_policy = name.split(" ")[0];
+  made[`quotable by ${name}`] = await post(`quotable by ${name}`, "bob", { status: `quotable @qcalice @qccarol #qctag ${name}`, quote_approval_policy, ...body });
+}
+for (const [name, who] of [["followers", "alice"], ["followers", "carol"], ["nobody", "alice"]]) {
+  await show(`quote what ${name} may quote`, who, "POST", "/api/v1/statuses", { status: "may I", quoted_status_id: made[`quotable by ${name}`].id });
+}
 made.own = await post("own", "alice", { status: "mine :smile:" });
 made.directremote = await post("direct remote", "alice", { status: "@rita@remote.example psst", visibility: "direct" });
 await post("keyed", "alice", { status: "once" }, { "Idempotency-Key": "k1" });
@@ -148,6 +155,41 @@ const lists = async (when) => {
   await show(`list ${when} paged`, "alice", "GET", `/api/v1/timelines/list/${list}?max_id=${made.media.id}&limit=2`);
 };
 await show("pin", "bob", "POST", `/api/v1/statuses/${made.public.id}/pin`);
+
+// Every list must state the quote policy the post itself states: a list whose
+// SQL leaves the column out silently says "public".
+await call("bob", "POST", `/api/v1/statuses/${made["quotable by followers"].id}/pin`);
+await call("alice", "POST", `/api/v1/accounts/${ids.bob}/follow`, { notify: true });
+const policyList = (await call("alice", "POST", "/api/v1/lists", { title: "policy" })).json.id;
+await call("alice", "POST", `/api/v1/lists/${policyList}/accounts`, { account_ids: [ids.bob] });
+for (const who of [undefined, "alice", "bob", "carol"]) {
+  const alone = new Map();
+  for (const [name, id] of Object.entries(made).filter(([name]) => name.startsWith("quotable")).map(([name, { id }]) => [name, id])) {
+    alone.set(id, [name, JSON.stringify((await call(who, "GET", `/api/v1/statuses/${id}`)).json.quote_approval)]);
+  }
+  for (const path of [
+    "timelines/public?local=true&limit=40", "timelines/public?limit=40", "timelines/tag/qctag?limit=40", `accounts/${ids.bob}/statuses?limit=40`,
+    `accounts/${ids.bob}/statuses?pinned=true`, `statuses/${made.public.id}/quotes`,
+    ...(who ? ["timelines/home?limit=40", "notifications?limit=80", "bookmarks?limit=40", "favourites?limit=40"] : []),
+    ...(who === "alice" ? [`timelines/list/${policyList}?limit=40`] : []),
+    ...(who ? ["../v2/search?q=quotable&type=statuses&limit=40"] : []),
+  ]) {
+    const { status, json } = await call(who, "GET", `/api/v1/${path}`);
+    const seen = new Map();
+    const visit = (value) => {
+      if (Array.isArray(value)) return value.forEach(visit);
+      if (!value || typeof value !== "object") return;
+      if (alone.has(value.id) && value.quote_approval) {
+        const [name, expected] = alone.get(value.id);
+        const actual = JSON.stringify(value.quote_approval);
+        seen.set(name, actual === expected ? "same" : `DIFFERS ${actual} from ${expected}`);
+      }
+      Object.values(value).forEach(visit);
+    };
+    visit(json);
+    console.log(`== quote policy | ${who ?? "anonymous"} | ${labelled(path)} | ${status} | ${JSON.stringify([...seen].sort())}`);
+  }
+}
 await lists("before");
 // Hide what alice saved: a revoked follow, a pending author.
 await call("alice", "POST", `/api/v1/accounts/${ids.bob}/unfollow`);

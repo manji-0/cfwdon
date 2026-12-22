@@ -10,7 +10,7 @@ use cfwdon_domain::{LocalStatus, LocalStatusRecord, RemoteStatus, RemoteStatusRe
 use std::collections::HashSet;
 use worker::Result;
 use worker::d1::D1Type;
-const LOCAL_STATUS_SEARCH_SELECT: &str = "SELECT id, account_id, ap_id, in_reply_to_id, in_reply_to_account_id, boost_of_uri, quote_of_uri, content_html, text_content, spoiler_text, visibility, sensitive, language, quote_state, application_id, card_json, created_at, updated_at
+const LOCAL_STATUS_SEARCH_SELECT: &str = "SELECT id, account_id, ap_id, in_reply_to_id, in_reply_to_account_id, boost_of_uri, quote_of_uri, content_html, text_content, spoiler_text, visibility, sensitive, language, quote_approval_policy, quote_state, application_id, card_json, created_at, updated_at
              FROM statuses";
 
 const REMOTE_STATUS_SEARCH_SELECT: &str = "SELECT

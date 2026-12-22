@@ -46,7 +46,7 @@ pub(crate) async fn list_local_status_notifications_for_account(
     bindings.extend(bounds.bindings());
     let result = db
         .prepare(format!(
-            "SELECT s.id, s.account_id, s.ap_id, s.in_reply_to_id, s.boost_of_uri, s.quote_of_uri, s.content_html, s.text_content, s.spoiler_text, s.visibility, s.sensitive, s.language, s.quote_state, s.created_at, s.updated_at
+            "SELECT s.id, s.account_id, s.ap_id, s.in_reply_to_id, s.boost_of_uri, s.quote_of_uri, s.content_html, s.text_content, s.spoiler_text, s.visibility, s.sensitive, s.language, s.quote_approval_policy, s.quote_state, s.created_at, s.updated_at
              FROM follows f
              CROSS JOIN statuses s
                ON s.account_id = f.target_account_id
