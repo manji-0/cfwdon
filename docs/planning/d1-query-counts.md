@@ -251,6 +251,44 @@ For local authors, the search's winner was a flattened walk that reads 34 rows i
 
 `scripts/check_query_plans.py` checks these plans in CI, on the SQL as it stands in the source.
 
+## Fewer serial rounds for single posts and writes (cfwdon)
+
+<!-- derived-from #how-the-numbers-are-measured -->
+
+Showing or acting on one post, posting, and boosting ran independent queries one after the other. Each serial round costs a deployed Worker one trip to D1.
+
+- **One read per post.** `find_authored_local_statuses` reads statuses, their authors and their media in one `db.batch`. The renderer reuses the authors and media, which it used to load again. Saved lists, account pages, the home timeline and list timelines read a whole page this way.
+- **Posting.** The reads for the federated note run together. The status, its deliveries, hashtags, mentions and poll are one batch. The response reads its application and mentions with the other preloads.
+- **Boosting.** The wrapper, the existing boost and the follower inboxes are read together. The wrapper status, the deliveries and the `reblogs` row are one batch.
+
+A failed post without media or a failed boost now stores nothing. Before, it could leave the status without its mentions, or a boost without its `reblogs` row.
+
+The time is the fastest of three or more runs with `DELAY=5 just query-count`, which holds every D1 call back 5 ms. `notifications(20)` and `conversations` did not change and are controls. The times compare the two builds; they do not predict production latency.
+
+| Request | Rounds | Rows read | Time (ms) |
+| --- | ---: | ---: | ---: |
+| `status` | 6 → 3 | 26 → 23 | 56 → 33 |
+| `context(10 replies)` | 9 → 7 | 354 → 356 | 77 → 61 |
+| `account statuses(20)` | 7 → 5 | 443 → 400 | 62 → 50 |
+| `bookmarks(20)` | 6 → 4 | 136 → 145 | 67 → 42 |
+| `favourites(20)` | 6 → 4 | 136 → 145 | 65 → 41 |
+| `list(20)` | 8 → 6 | 698 → 780 | 88 → 71 |
+| `home(20)` | 6 → 5 | 657 → 717 | 76 → 69 |
+| `POST status(tag+mention)` | 12 → 5 | 57 → 62 | 102 → 43 |
+| `POST reblog` | 14 → 7 | 74 → 64 | 124 → 64 |
+| `POST unreblog` | 12 → 8 | 54 → 50 | 94 → 64 |
+| `POST favourite` | 9 → 5 | 29 → 25 | 69 → 37 |
+| `POST unfavourite` | 9 → 5 | 30 → 26 | 70 → 36 |
+| `POST bookmark` | 9 → 6 | 30 → 26 | 69 → 47 |
+| `notifications(20)`, control | 6 → 6 | 266 → 264 | 76 → 76 |
+| `conversations`, control | 5 → 5 | 107 → 107 | 53 → 52 |
+
+Rows written did not change. The home and list pages read 60 and 82 more rows, because the batch finds the authors through the statuses instead of by id.
+
+`SCENARIO=parity just query-count` printed the same responses and stored rows for both builds.
+
+Not done: sending the queries of one concurrent round as a batch. Locally those queries finish about 1 ms apart, and nobody has measured whether the deployed D1 does the same.
+
 ## Where each server still pays more
 
 <!-- derived-from #results -->
