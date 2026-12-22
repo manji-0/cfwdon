@@ -5,7 +5,9 @@
 // Durable Object requests, Queue messages, KV reads and writes, and Workflow
 // instances. The tally is also snapshotted when the response is returned;
 // GET /__qc returns both and resets them. POST /__sql runs a JSON
-// array of SQL statements.
+// array of SQL statements and returns their rows. A listed statement that
+// starts a round carries a `+`. QUERY_COUNT_DELAY_MS holds every D1 call back
+// that long, to stand in for the network round trip a deployed Worker pays.
 import Base from "./index.js";
 export { ContainerStartupOptions, MinifyConfig, R2Range, RateLimitCounter, StreamHub } from "./index.js";
 
@@ -26,6 +28,7 @@ const emptyTally = () => ({
 let tally = emptyTally();
 let atResponse;
 let inFlight = 0;
+let delayMs = 0;
 
 const sqlText = (statement) =>
   String(statement?.statement ?? "?").replace(/\s+/g, " ").slice(0, 160);
@@ -39,11 +42,13 @@ const countMeta = (result, sql) => {
 };
 
 const track = async (count, sql, work) => {
-  if (inFlight === 0) tally.rounds += 1;
+  const startsRound = inFlight === 0;
+  if (startsRound) tally.rounds += 1;
   inFlight += 1;
   tally.statements += count;
-  tally.sql.push(...sql);
+  tally.sql.push(...sql.map((text, index) => `${startsRound && index === 0 ? "+" : " "} ${text}`));
   try {
+    if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
     return await work();
   } finally {
     inFlight -= 1;
@@ -54,6 +59,19 @@ const marked = (proto) => {
   if (!proto || proto.__queryCountPatched) return false;
   proto.__queryCountPatched = true;
   return true;
+};
+
+const patchBatch = (proto) => {
+  const batch = proto.batch;
+  proto.batch = function (statements) {
+    tally.batches += 1;
+    const sql = statements.map((statement) => `[batch] ${sqlText(statement)}`);
+    return track(statements.length, sql, async () => {
+      const results = await batch.call(this, statements);
+      results.forEach((result, index) => countMeta(result, sql[index]));
+      return results;
+    });
+  };
 };
 
 const patchD1 = (db) => {
@@ -83,16 +101,8 @@ const patchD1 = (db) => {
       return typeof column === "string" ? row[column] : row;
     });
   };
-  const batch = dbProto.batch;
-  dbProto.batch = function (statements) {
-    tally.batches += 1;
-    const sql = statements.map((statement) => `[batch] ${sqlText(statement)}`);
-    return track(statements.length, sql, async () => {
-      const results = await batch.call(this, statements);
-      results.forEach((result, index) => countMeta(result, sql[index]));
-      return results;
-    });
-  };
+  // `DB.batch` calls a session's `batch`, so this one patch counts both.
+  patchBatch(Object.getPrototypeOf(db.withSession()));
 };
 
 const counting = (target, onCall) =>
@@ -163,6 +173,7 @@ export default class extends Base {
   async fetch(request) {
     if (!patched) {
       patched = true;
+      delayMs = Number(this.env.QUERY_COUNT_DELAY_MS ?? 0);
       patchD1(this.env.DB);
       patchBindings(this.env);
     }
@@ -181,8 +192,8 @@ export default class extends Base {
     // Scenarios insert remote rows here: no remote server is there to deliver them.
     if (url.pathname === "/__sql") {
       const statements = await request.json();
-      await this.env.DB.batch(statements.map((sql) => this.env.DB.prepare(sql)));
-      return new Response("ok");
+      const results = await this.env.DB.batch(statements.map((sql) => this.env.DB.prepare(sql)));
+      return Response.json(results.map((result) => result.results));
     }
     const response = await super.fetch(request);
     atResponse = { ...tally, sql: [...tally.sql] };

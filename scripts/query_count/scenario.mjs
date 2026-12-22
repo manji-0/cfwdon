@@ -25,7 +25,9 @@ const shape = (label, v) => { if (process.env.SHAPE) console.log("SHAPE|" + labe
 const id = (r) => { if (!r.json?.id) throw new Error(JSON.stringify(r.json).slice(0, 300)); return r.json.id; };
 const measure = async (label, who, method, path, body) => {
   await sleep(400); await qc();
+  const started = performance.now();
   const r = await call(who, method, path, body);
+  const elapsed = performance.now() - started;
   const total = await qc();
   const before = total.atResponse ?? total;
   await sleep(600);
@@ -35,7 +37,8 @@ const measure = async (label, who, method, path, body) => {
   const size = Array.isArray(r.json) ? r.json.length : "";
   // Rows and binding calls are totals, deferred work included: all of it is billed.
   console.log(`QUERY_COUNT_ROW|${label}|${r.status}|${size}|${before.statements}|${before.rounds}|${before.batches}|${after.statements}|${sum("rowsRead")}|${sum("rowsWritten")}|${sum("doRequests")}|${sum("queueMessages")}|${sum("kvReads")}|${sum("kvWrites")}|${sum("workflowCreates")}`);
-  if (verbose && label.includes(verbose)) {
+  if (process.env.DELAY) console.log(`LATENCY_ROW|${label}|${elapsed.toFixed(1)}`);
+  if (verbose && new RegExp(verbose).test(label)) {
     console.log((before.sql ?? []).map((s) => "  " + String(s).replace(/\s+/g, " ").slice(0, 160)).join("\n"));
     console.log([...total.rowsBySql, ...later.rowsBySql].sort((a, b) => Number(b.split(" ")[0]) - Number(a.split(" ")[0])).slice(0, 8).map((line) => "QUERY_ROWS " + line).join("\n"));
   }
