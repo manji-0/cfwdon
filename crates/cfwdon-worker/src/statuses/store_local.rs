@@ -1,6 +1,6 @@
 use super::{find_remote_statuses_with_actors_by_ids, status_from_record, statuses_from_records};
 use crate::activitypub::local_status_identity_from_uri;
-use crate::auth::{approved_status_authors_statement, find_account_by_id};
+use crate::auth::{AccountLookup, find_account_by_id, status_authors_statement};
 use crate::db_utils::{
     IdSet, d1_results, json_string_array, sql_in_json_each, unique_ordered_refs,
 };
@@ -84,7 +84,7 @@ fn statuses_by_ids_statement(db: &D1Database, status_ids: &IdSet) -> Result<D1Pr
     .bind_refs(&D1Type::Text(&status_ids.binding))
 }
 
-/// A local status with its approved author and its media.
+/// A local status with its author and its media.
 pub(crate) struct AuthoredLocalStatus {
     pub(crate) status: LocalStatus,
     pub(crate) account: LocalAccount,
@@ -92,11 +92,12 @@ pub(crate) struct AuthoredLocalStatus {
 }
 
 /// The statuses of `status_ids` with their authors and media, in one D1 round
-/// trip. A status whose author is pending or gone is left out. Says nothing
+/// trip. A status whose author `lookup` does not find is left out. Says nothing
 /// about who may see a status.
 pub(crate) async fn find_authored_local_statuses(
     db: &D1Database,
     status_ids: &[String],
+    lookup: AccountLookup,
 ) -> Result<Vec<AuthoredLocalStatus>> {
     let ids = unique_ordered_refs(status_ids);
     if ids.is_empty() {
@@ -107,7 +108,7 @@ pub(crate) async fn find_authored_local_statuses(
     let results = db
         .batch(vec![
             statuses_by_ids_statement(db, &id_set)?,
-            approved_status_authors_statement(db, &id_set)?,
+            status_authors_statement(db, &id_set, lookup)?,
             media_by_status_ids_statement(db, &id_set)?,
         ])
         .await?;
@@ -134,14 +135,16 @@ pub(crate) async fn find_authored_local_statuses(
         .collect())
 }
 
-/// [`find_authored_local_statuses`] for one id.
+/// The status `status_id` if its author is approved.
 pub(crate) async fn find_authored_local_status(
     db: &D1Database,
     status_id: &str,
 ) -> Result<Option<AuthoredLocalStatus>> {
-    Ok(find_authored_local_statuses(db, &[status_id.to_owned()])
-        .await?
-        .pop())
+    Ok(
+        find_authored_local_statuses(db, &[status_id.to_owned()], AccountLookup::Approved)
+            .await?
+            .pop(),
+    )
 }
 
 pub(crate) async fn find_status_by_ap_id(

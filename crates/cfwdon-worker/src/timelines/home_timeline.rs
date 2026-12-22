@@ -1,14 +1,14 @@
 use super::{
     HomeTimelineQuery, PublicTimelineCandidate, PublicTimelineCandidateEntry, TimelineEntry,
-    candidate_render, empty_timeline_response, local_status_actor_uri,
-    muted_local_timeline_status_ids, preload_local_timeline_rows_from_status_refs,
+    candidate_render, empty_timeline_response, muted_local_timeline_status_ids,
     resolve_timeline_cursor, select_public_timeline_candidates, timeline_cursor_is_unresolved,
     timeline_fetch_limit, timeline_invalid_access_token_response, timeline_limit,
     timeline_outside_authorized_scopes_response, timeline_response_from_entries,
 };
 use crate::app_cache::load_account_capabilities;
 use crate::auth::{
-    LocalApiAuthentication, authenticate_local_api_request, pending_approval_response,
+    AccountLookup, LocalApiAuthentication, authenticate_local_api_request,
+    pending_approval_response,
 };
 use crate::db_session::{open_bound_request_session, with_d1_bookmark};
 use crate::filters::{AccountFilterMatcher, load_account_filter_matcher};
@@ -16,9 +16,12 @@ use crate::home_timeline::{
     HOME_TIMELINE_CANDIDATE_SOURCE_LOCAL, HOME_TIMELINE_CANDIDATE_SOURCE_REMOTE,
     HomeTimelineCandidateRow, list_home_timeline_candidate_ids,
 };
+use crate::identity::actor_url;
 use crate::oauth_store::oauth_access_token_has_any_scope;
 use crate::runtime_config::load_config;
-use crate::statuses::{find_remote_statuses_with_actors_by_ids, find_statuses_by_ids};
+use crate::statuses::{
+    AuthoredLocalStatus, find_authored_local_statuses, find_remote_statuses_with_actors_by_ids,
+};
 use crate::store::relationship::list_active_muted_actor_uris_for_account;
 use crate::tracked_d1::D1Database;
 use cfwdon_core::AppConfig;
@@ -200,31 +203,28 @@ async fn visible_candidates_from_rows(
     }
 
     let (local_statuses, remote_statuses) = futures_util::try_join!(
-        find_statuses_by_ids(db, &local_candidate_ids),
+        find_authored_local_statuses(db, &local_candidate_ids, AccountLookup::IncludingPending),
         find_remote_statuses_with_actors_by_ids(db, &remote_candidate_ids),
     )?;
+    let muted_local_status_ids = muted_local_timeline_status_ids(
+        db,
+        viewer.id(),
+        viewer_has_thread_mutes,
+        &local_statuses
+            .iter()
+            .map(|subject| &subject.status)
+            .collect::<Vec<_>>(),
+    )
+    .await?;
     let mut local_statuses_by_id = local_statuses
         .into_iter()
-        .map(|status| (status.id.clone(), status))
+        .map(|subject| (subject.status.id.clone(), subject))
         .collect::<HashMap<_, _>>();
     let mut remote_statuses_by_id = remote_statuses
         .into_iter()
         .map(|(status, actor)| (status.id.clone(), (status, actor)))
         .collect::<HashMap<_, _>>();
-    // Thread mutes key off the candidate statuses, not their authors, so they no
-    // longer have to wait for the account lookup.
-    let ((local_accounts_by_id, mut media_by_status_id), muted_local_status_ids) = {
-        let local_status_refs = local_statuses_by_id.values().collect::<Vec<_>>();
-        futures_util::try_join!(
-            preload_local_timeline_rows_from_status_refs(db, &local_status_refs),
-            muted_local_timeline_status_ids(
-                db,
-                viewer.id(),
-                viewer_has_thread_mutes,
-                &local_status_refs,
-            ),
-        )?
-    };
+    let mut local_accounts_by_id = HashMap::new();
     let mut candidates = Vec::new();
     let mut seen_status_ids = HashSet::new();
 
@@ -234,21 +234,21 @@ async fn visible_candidates_from_rows(
         }
         match row.source.as_str() {
             HOME_TIMELINE_CANDIDATE_SOURCE_LOCAL => {
-                let Some(status) = local_statuses_by_id.remove(&row.status_id) else {
-                    continue;
-                };
-                let Some(actor_uri) =
-                    local_status_actor_uri(config, &local_accounts_by_id, &status)
+                let Some(AuthoredLocalStatus {
+                    status,
+                    account,
+                    media,
+                }) = local_statuses_by_id.remove(&row.status_id)
                 else {
                     continue;
                 };
-                if muted_actor_uris.contains(&actor_uri) {
+                if muted_actor_uris.contains(&actor_url(config, account.username())) {
                     continue;
                 }
                 if muted_local_status_ids.contains(&status.id) {
                     continue;
                 }
-                let media = media_by_status_id.remove(&status.id).unwrap_or_default();
+                local_accounts_by_id.insert(account.id().to_owned(), account);
                 candidates.push(PublicTimelineCandidateEntry {
                     timestamp: row.timestamp,
                     id: status.id.clone(),

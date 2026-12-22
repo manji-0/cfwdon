@@ -10,7 +10,7 @@ use super::{
     resolve_timeline_cursor, timeline_cursor_is_unresolved, timeline_fetch_limit, timeline_limit,
     timeline_response_from_entries,
 };
-use crate::app_cache::load_account_capabilities;
+use crate::app_cache::{AccountCapabilities, load_account_capabilities};
 use crate::db_utils::d1_results;
 use crate::filters::{AccountFilterMatcher, load_account_filter_matcher};
 use crate::home_timeline::{HomeTimelineCandidateRow, merge_home_timeline_candidate_rows};
@@ -21,6 +21,7 @@ use crate::timelines::{
 use crate::tracked_d1::D1Database;
 use cfwdon_core::AppConfig;
 use cfwdon_domain::LocalAccount;
+use std::collections::HashSet;
 use worker::d1::D1Type;
 use worker::{Request, Response, Result};
 
@@ -254,7 +255,33 @@ async fn list_candidate_rows_for_source(
     d1_results::<HomeTimelineCandidateRow>(&result)
 }
 
+/// What a list page needs that does not depend on the list row, so a caller can
+/// load both in one round.
+pub(crate) struct ListTimelineContext {
+    cursor: ResolvedTimelineCursor,
+    caps: AccountCapabilities,
+    muted_actor_uris: HashSet<String>,
+}
+
+pub(crate) async fn load_list_timeline_context(
+    db: &D1Database,
+    viewer: &LocalAccount,
+    pagination: &TimelinePaginationQuery,
+) -> Result<ListTimelineContext> {
+    let (cursor, caps, muted_actor_uris) = futures_util::try_join!(
+        resolve_timeline_cursor(db, pagination),
+        load_account_capabilities(db, viewer.id()),
+        list_active_muted_actor_uris_for_account(db, viewer.id()),
+    )?;
+    Ok(ListTimelineContext {
+        cursor,
+        caps,
+        muted_actor_uris,
+    })
+}
+
 /// Render one page of `list_id` for `viewer`, who owns the list.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn list_timeline_page_response(
     req: &Request,
     db: &D1Database,
@@ -263,14 +290,15 @@ pub(crate) async fn list_timeline_page_response(
     list_id: &str,
     replies_policy: &str,
     pagination: &TimelinePaginationQuery,
+    context: ListTimelineContext,
 ) -> Result<Response> {
+    let ListTimelineContext {
+        cursor,
+        caps,
+        muted_actor_uris,
+    } = context;
     let limit = timeline_limit(pagination);
     let query_limit = timeline_fetch_limit(limit);
-    let (cursor, caps, muted_actor_uris) = futures_util::try_join!(
-        resolve_timeline_cursor(db, pagination),
-        load_account_capabilities(db, viewer.id()),
-        list_active_muted_actor_uris_for_account(db, viewer.id()),
-    )?;
     if timeline_cursor_is_unresolved(pagination, &cursor) {
         return empty_timeline_response();
     }

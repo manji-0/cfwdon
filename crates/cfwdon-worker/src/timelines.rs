@@ -56,7 +56,7 @@ pub(crate) use candidate_render::{
 pub(crate) use direct_timeline::direct_timeline_response;
 pub(crate) use home_timeline::home_timeline_response;
 pub(crate) use link_timeline::link_timeline_response;
-pub(crate) use list_timeline::list_timeline_page_response;
+pub(crate) use list_timeline::{list_timeline_page_response, load_list_timeline_context};
 pub(crate) use public_timeline::{public_timeline_response, refresh_public_timeline_cache};
 pub(crate) use tag_timeline::tag_timeline_response;
 

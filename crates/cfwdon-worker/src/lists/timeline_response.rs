@@ -2,7 +2,7 @@ use super::{ListTimelineQuery, list_id_from_context, list_row_by_id};
 use crate::auth::find_authenticated_local_account;
 use crate::db_session::{open_bound_request_session, with_d1_bookmark};
 use crate::runtime_config::load_config;
-use crate::timelines::list_timeline_page_response;
+use crate::timelines::{list_timeline_page_response, load_list_timeline_context};
 use worker::{Request, Response, Result, RouteContext};
 
 pub(crate) async fn list_timeline_response(
@@ -18,7 +18,11 @@ pub(crate) async fn list_timeline_response(
         Some(account) => account,
         None => return Response::error("Auth0 authentication required", 401),
     };
-    let Some(list) = list_row_by_id(&db, account.id(), &list_id).await? else {
+    let (list, context) = futures_util::try_join!(
+        list_row_by_id(&db, account.id(), &list_id),
+        load_list_timeline_context(&db, &account, &pagination),
+    )?;
+    let Some(list) = list else {
         return Response::error("list not found", 404);
     };
     let response = list_timeline_page_response(
@@ -29,6 +33,7 @@ pub(crate) async fn list_timeline_response(
         &list_id,
         &list.replies_policy,
         &pagination,
+        context,
     )
     .await?;
     with_d1_bookmark(response, &session)
