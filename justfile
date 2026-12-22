@@ -54,6 +54,11 @@ web-ui-dev *args:
 approve-account *args:
     node scripts/approve_account.mjs {{args}}
 
+# Cheapest schema and SQL for the hottest D1 queries, by exhaustive search.
+# Name groups of scripts/query_search/workload.mjs to run only those.
+query-search *args:
+    node scripts/query_search/search.mjs {{args}}
+
 # D1 statements and serial rounds per API request on a seeded local DB
 # (build the worker first); see scripts/query_count/run.sh.
 query-count *args:
