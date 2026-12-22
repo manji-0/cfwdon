@@ -187,14 +187,15 @@ Each cell gives statements / serial rounds / rows read. The SSE rows come from `
 | `notifications(40, embeds)` | 183 / 7 / 659 | 91 / 9 / 812 |
 | SSE `user`, connect | 55 / 8 / 376 | 9 / 6 / 82 |
 | SSE `public`, connect | 250 / 250 / 162 | 5 / 3 / 32 |
-| SSE `public:media`, connect | 105 / 105 / 124 | 7 / 4 / 132 |
+| SSE `public:media`, connect | 61 / 61 / 80 | 7 / 4 / 132 |
 | SSE `hashtag`, connect | 63 / 63 / 75 | 5 / 3 / 38 |
-| SSE `list`, connect | 231 / 231 / 158 | 11 / 7 / 71 |
+| SSE `list`, connect | 231 / 231 / 158 | 7 / 4 / 35 |
 | SSE `direct`, connect | 19 / 19 / 19 | 4 / 4 / 8 |
 | SSE `user`, poll with nothing new | 49 / 46 / 59 | 8 / 6 / 119 |
 
-- **Trade-off.** The page with embeds starts two more rounds, because targets load in a second wave. The edit check reads more rows, because it looks up each id in both status tables.
-- **Payload differences.** Two fields that were empty now match the timeline API: `in_reply_to_account_id` on replies, and `mentions` on a quoted remote status.
+- **What got worse.** The page with embeds starts two more serial rounds. Boost and quote targets load in a second wave, and the authors of remote replies' parents load after rendering, as on the home timeline. That page and the poll with nothing new also read more rows, because ids are looked up in both status tables. With 20,000 unrelated statuses added, neither page of notifications reads more rows.
+- **Streams that stayed silent.** The server ends a stream once its isolate has counted 900 D1 statements since the last request began. With every stream open at once, the old code reached that limit in three of four runs, and the `public` or `user` stream closed before it sent an event. The fourth run first waited for closed streams to stop polling, and delivered everything. The new code did not reach the limit in any run.
+- **Payload differences.** Both versions send the same events, including when the viewer mutes an author or a thread or filters a keyword. Two fields that were empty now match the timeline API: `in_reply_to_account_id` on replies, and `mentions` on a quoted remote status.
 
 ## Where each server still pays more
 

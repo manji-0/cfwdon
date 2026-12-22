@@ -5,7 +5,7 @@
 // Prints QUERY_COUNT_ROW and SHAPE lines like scenario.mjs. ONLY=<label> runs
 // one stream.
 import assert from "node:assert/strict";
-import { remoteUri, remoteWorld } from "./remote.mjs";
+import { remoteAccountId, remoteUri, remoteWorld } from "./remote.mjs";
 
 const base = process.env.BASE ?? "http://localhost:8787";
 const names = ["alice", "bob", "carol"];
@@ -41,6 +41,15 @@ const poll = async () => {
     if (next.statements > 0) quiet = 0;
   }
   return total;
+};
+// A closed stream polls on for a while. Wait until none has for longer than
+// the 3 s poll interval, so the next row counts one stream.
+const drain = async () => {
+  await qc();
+  for (let quiet = 0; quiet < 3600; quiet += 300) {
+    await sleep(300);
+    if ((await qc()).statements > 0) quiet = 0;
+  }
 };
 const sorted = (v) =>
   Array.isArray(v) ? v.map(sorted)
@@ -94,20 +103,35 @@ await remote.post("old", { content: "before the streams" });
 const channels = [["user", "user"], ["public", "public"], ["public:media", "public/media"], ["hashtag", "hashtag?tag=qctag"], ["list", `list?list=${list}`], ["direct", "direct"]]
   .filter(([label]) => !process.env.ONLY || process.env.ONLY === label);
 for (const [label, path] of channels) {
-  await qc();
+  await drain();
   const stream = await connect(path);
   row(`sse ${label}: connect`, stream.events.length, await poll());
   assert.equal(stream.events.length, 0, "the first poll emits nothing");
-  // A closed stream polls on for a while, so only the first one is alone here.
   if (label === channels[0][0]) row(`sse ${label}: idle poll`, stream.events.length, await poll());
   stream.close();
-  await sleep(500);
 }
 
 // Payloads: every stream open at once, and a pause between posts because the
 // cursor only sees posts from a later second.
-const streams = await Promise.all(channels.map(async ([label, path]) => [label, await connect(path)]));
-await sleep(6000);
+const open = async (wanted) => {
+  const streams = await Promise.all(wanted.map(async ([label, path]) => [label, await connect(path)]));
+  await sleep(5000);
+  return streams;
+};
+const printAll = (streams, prefix) => {
+  for (const [label, stream] of streams) {
+    assert.ok(stream.polled(), `${label} was served by polling`);
+    // The server ends a stream once its isolate has run 900 D1 statements.
+    if (stream.recycled()) console.log(`SSE_RECYCLED|${label}|after ${stream.events.length} events`);
+    for (const { event, data } of stream.events) {
+      let value = data;
+      try { value = JSON.parse(data); } catch {}
+      console.log(`SHAPE|${prefix} ${label}|${event}|${stable(value)}`);
+    }
+    stream.close();
+  }
+};
+const live = await open(channels);
 const plain = await post("bob", { status: "live #qctag" });
 await remote.post("live", { content: "remote live #qctag", tag: "qctag", media: true, mentions: ids.alice });
 await sleep(5000);
@@ -121,14 +145,22 @@ await post("bob", { status: "@qcalice live dm", visibility: "direct" });
 await call("bob", "PUT", `/api/v1/statuses/${bobs.at(-1)}`, { status: "edited" });
 await call("bob", "DELETE", `/api/v1/statuses/${bobs[3]}`);
 await sleep(8000);
-for (const [label, stream] of streams) {
-  assert.ok(stream.polled(), `${label} was served by polling`);
-  // The server ends a stream once its isolate has run 900 D1 statements.
-  if (stream.recycled()) console.log(`SSE_RECYCLED|${label}|after ${stream.events.length} events`);
-  for (const { event, data } of stream.events) {
-    let value = data;
-    try { value = JSON.parse(data); } catch {}
-    console.log(`SHAPE|sse ${label}|${event}|${stable(value)}`);
-  }
-  stream.close();
+printAll(live, "sse");
+
+// What a viewer hides: a muted local author, a muted remote author, a muted
+// thread, and a keyword filter (which marks the status and keeps it).
+await call("alice", "POST", `/api/v1/accounts/${ids.carol}/mute`, {});
+await call("alice", "POST", `/api/v1/accounts/${remoteAccountId}/mute`, {});
+await call("alice", "POST", `/api/v1/statuses/${own}/mute`, {});
+await call("alice", "POST", "/api/v2/filters", { title: "f", context: ["home", "public"], keywords_attributes: [{ keyword: "zebra", whole_word: true }] });
+// One stream at a time: a stream that spends the isolate's 900 statements ends all.
+for (const channel of channels.filter(([label]) => label !== "direct")) {
+  await drain();
+  const hidden = await open([channel]);
+  await post("bob", { status: "a zebra #qctag" });
+  await post("carol", { status: "from a muted author #qctag" });
+  await post("bob", { status: "in a muted thread #qctag", in_reply_to_id: own });
+  await remote.post(`muted ${channel[0]}`, { content: "muted remote #qctag", tag: "qctag", media: true });
+  await sleep(4500);
+  printAll(hidden, "sse hiding");
 }

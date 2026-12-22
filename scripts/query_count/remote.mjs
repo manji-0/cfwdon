@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 
 const actor = "https://remote.example/users/rita";
+// Remote accounts are addressed by their encoded actor URI.
+export const remoteAccountId = `r_${Buffer.from(actor).toString("base64url")}`;
 export const remoteUri = (name) => `${actor}/statuses/${name}`;
 const text = (value) => (value == null ? "NULL" : `'${String(value).replaceAll("'", "''")}'`);
 
