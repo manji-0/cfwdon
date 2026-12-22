@@ -177,9 +177,9 @@ Notifications and the D1 polls behind server-sent-event (SSE) streams had their 
 Two more changes reduce the stream polls:
 
 - The first poll only marks where the stream starts, and its events are dropped. It no longer renders them.
-- Each poll checks up to 200 tracked statuses for edits and deletions. One query now finds the unedited ones. Before, each status cost at least two queries.
+- Each poll checks up to 200 tracked statuses for edits and deletions. One query now finds the unedited ones. Before, each status cost at least two queries. This helps local statuses only; see the last point below.
 
-Each cell gives statements / serial rounds / rows read. The SSE rows come from `SCENARIO=sse just query-count`, which turns StreamHub off. With StreamHub on, the same polls run on connect and every 30 seconds. WebSocket clients, such as the web UI, are served by StreamHub and do not run them.
+Each cell gives statements / serial rounds / rows read. The SSE rows come from `SCENARIO=sse just query-count`, which turns StreamHub off. The embeds row needs `SHAPE=1`. With StreamHub on, the same polls run on connect and every 30 seconds. WebSocket clients, such as the web UI, are served by StreamHub and do not run them.
 
 | Request | Before | After |
 | --- | ---: | ---: |
@@ -191,11 +191,13 @@ Each cell gives statements / serial rounds / rows read. The SSE rows come from `
 | SSE `hashtag`, connect | 63 / 63 / 75 | 5 / 3 / 38 |
 | SSE `list`, connect | 231 / 231 / 158 | 7 / 4 / 35 |
 | SSE `direct`, connect | 19 / 19 / 19 | 4 / 4 / 8 |
-| SSE `user`, poll with nothing new | 49 / 46 / 59 | 8 / 6 / 119 |
+| SSE `user`, first poll after connect | 60 / 57 / 62 | 22 / 20 / 124 |
 
-- **What got worse.** The page with embeds starts two more serial rounds. Boost and quote targets load in a second wave, and the authors of remote replies' parents load after rendering, as on the home timeline. That page and the poll with nothing new also read more rows, because ids are looked up in both status tables. With 20,000 unrelated statuses added, neither page of notifications reads more rows.
+- **What got worse.** The page with embeds starts two more serial rounds. Boost and quote targets load in a second wave, and the authors of remote replies' parents load after rendering, as on the home timeline. That page and the first poll after connect also read more rows, because ids are looked up in both status tables. With 20,000 unrelated statuses added, neither page of notifications reads more rows.
 - **Streams that stayed silent.** The server ends a stream once its isolate has counted 900 D1 statements since the last request began. With every stream open at once, the old code reached that limit in three of four runs, and the `public` or `user` stream closed before it sent an event. The fourth run first waited for closed streams to stop polling, and delivered everything. The new code did not reach the limit in any run.
-- **Payload differences.** Both versions send the same events, including when the viewer mutes an author or a thread or filters a keyword. Two fields that were empty now match the timeline API: `in_reply_to_account_id` on replies, and `mentions` on a quoted remote status.
+- **Payload differences.** Both versions send the same events, including when the viewer mutes an author or a thread or filters a keyword. In both, the `public`, `hashtag`, and `list` streams still deliver posts by a muted local author. Two fields that were empty now match the timeline API: `in_reply_to_account_id` on replies, and `mentions` on a quoted remote status.
+- **Not fixed: rows read on `user` connect.** With 20,000 unrelated remote statuses added, both versions read about 40,000 rows. The query for remote home posts scans them.
+- **Not fixed: remote statuses look edited.** `remote/store/upsert_sql.rs` stores the time of receipt in `updated_at`, and the edit check compares it with `published_at`. Each tracked remote status therefore costs about 14 statements and one `status.update` event on its first check, in both versions. The first poll after connect checks one such status here.
 
 ## Where each server still pays more
 

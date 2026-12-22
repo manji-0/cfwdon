@@ -76,7 +76,8 @@ fn unedited_status_ids_sql() -> String {
 }
 
 /// The ids whose status still exists as published. They have no event to
-/// send, so one query settles nearly every tracked status of a poll.
+/// send, so one query settles them. Remote statuses store their time of
+/// receipt in `updated_at`, so they count as edited until their first event.
 async fn load_unedited_status_ids(
     db: &D1Database,
     status_ids: &[&String],
