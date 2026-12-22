@@ -40,25 +40,14 @@ pub(crate) async fn resolve_thread_root_status_ids(
         parent_by_id.insert(status.id.clone(), status.in_reply_to_id.clone());
     }
 
+    let mut requested = HashSet::new();
     loop {
-        let mut missing = Vec::new();
-        let mut seen_missing = HashSet::new();
-        for parent in parent_by_id.values().filter_map(|parent| parent.as_ref()) {
-            if !parent_by_id.contains_key(parent) && seen_missing.insert(parent.as_str()) {
-                missing.push(parent.clone());
-            }
-        }
+        let missing = take_unrequested_parents(&parent_by_id, &mut requested);
         if missing.is_empty() {
             break;
         }
-
-        let loaded = load_status_reply_links(db, &missing).await?;
-        for parent_id in missing {
-            if let Some(in_reply_to_id) = loaded.get(&parent_id) {
-                parent_by_id.insert(parent_id, in_reply_to_id.clone());
-            }
-            // Missing DB rows stay absent so walk stops at the child (legacy behavior).
-        }
+        // A parent without a local row stays absent, so the walk stops at its child.
+        parent_by_id.extend(load_status_reply_links(db, &missing).await?);
     }
 
     let mut roots = HashMap::with_capacity(statuses.len());
@@ -69,6 +58,20 @@ pub(crate) async fn resolve_thread_root_status_ids(
         );
     }
     Ok(roots)
+}
+
+/// Parents not looked up yet. Each is returned once: a remote or deleted parent
+/// has no local row and would otherwise be asked for again without end.
+fn take_unrequested_parents(
+    parent_by_id: &HashMap<String, Option<String>>,
+    requested: &mut HashSet<String>,
+) -> Vec<String> {
+    parent_by_id
+        .values()
+        .flatten()
+        .filter(|parent| !parent_by_id.contains_key(*parent) && requested.insert((*parent).clone()))
+        .cloned()
+        .collect()
 }
 
 fn thread_root_from_parent_map(
@@ -306,8 +309,23 @@ async fn thread_mute_status_response(
 
 #[cfg(test)]
 mod tests {
-    use super::thread_root_from_parent_map;
-    use std::collections::HashMap;
+    use super::{take_unrequested_parents, thread_root_from_parent_map};
+    use std::collections::{HashMap, HashSet};
+
+    #[test]
+    fn a_parent_without_a_local_row_is_requested_once() {
+        let parent_by_id = HashMap::from([
+            ("reply-1".to_owned(), Some("remote-parent".to_owned())),
+            ("reply-2".to_owned(), Some("remote-parent".to_owned())),
+        ]);
+        let mut requested = HashSet::new();
+
+        assert_eq!(
+            take_unrequested_parents(&parent_by_id, &mut requested),
+            ["remote-parent"]
+        );
+        assert!(take_unrequested_parents(&parent_by_id, &mut requested).is_empty());
+    }
 
     #[test]
     fn thread_root_from_parent_map_walks_to_root() {
