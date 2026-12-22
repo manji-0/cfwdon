@@ -50,8 +50,8 @@ pub(crate) use request_parsing::ResolvedTimelineCursor;
 pub(crate) use search::*;
 
 pub(crate) use candidate_render::{
-    StatusRenderItem, load_viewer_render_context, render_loaded_status_items,
-    render_status_item_entries, render_status_items,
+    StatusRenderItem, load_viewer_render_context, render_authored_status_items,
+    render_loaded_status_items, render_status_item_entries, render_status_items,
 };
 pub(crate) use direct_timeline::direct_timeline_response;
 pub(crate) use home_timeline::home_timeline_response;

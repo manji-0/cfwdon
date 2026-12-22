@@ -13,7 +13,7 @@ use crate::statuses::{
     load_in_reply_to_account_ids,
 };
 use crate::timelines::{
-    StatusRenderItem, build_timeline_link_header, keep_timeline_page, render_status_items,
+    StatusRenderItem, build_timeline_link_header, keep_timeline_page, render_authored_status_items,
 };
 use crate::tracked_d1::D1Database;
 use cfwdon_core::AppConfig;
@@ -208,7 +208,17 @@ async fn respond_local_account_statuses_json(
     if let Some(link) = link {
         builder = builder.with_header("Link", &link)?;
     }
-    builder.from_json(&render_status_items(db, config, viewer, items).await?)
+    builder.from_json(
+        &render_authored_status_items(
+            db,
+            config,
+            viewer,
+            items,
+            &HashMap::from([(account.id().to_owned(), account.clone())]),
+            media_by_status_id,
+        )
+        .await?,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

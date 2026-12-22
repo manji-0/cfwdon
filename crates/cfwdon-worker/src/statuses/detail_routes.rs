@@ -11,11 +11,8 @@ use crate::response_cache::{cache_status_api_response, cached_status_api_respons
 use crate::response_utils::{CACHE_TTL_STATUS_API, cache_public_json_response};
 use crate::responses::MastodonStatusResponse;
 use crate::statuses::{list_status_edit_snapshots, load_status_updated_at};
-use crate::store::remote::{RemoteActorRow, find_remote_actor_by_actor_uri};
+use crate::store::remote::find_remote_actor_by_actor_uri;
 use crate::time_html::timestamp_to_mastodon_iso8601;
-use crate::timelines::{StatusRenderItem, render_status_items};
-use crate::tracked_d1::D1Database;
-use cfwdon_domain::{LocalStatus, RemoteStatus};
 use worker::{Request, Response, Result, RouteContext};
 mod html_preview;
 mod interaction_accounts;
@@ -30,19 +27,12 @@ pub(crate) use preview_card::*;
 pub(crate) use request_context::*;
 
 use super::{
-    build_local_status_context, build_local_status_response, build_remote_status_context,
-    build_remote_status_response, find_visible_local_status_response_subject,
-    load_visible_local_status_response_subject, resolve_local_status_response_subject,
+    AuthoredLocalStatus, ResolvedActionStatus, build_local_status_context,
+    build_local_status_response, build_remote_status_context, build_remote_status_response,
+    find_visible_local_status_response_subject, load_visible_local_status_response_subject,
+    render_resolved_status, resolve_visible_stored_status,
 };
 use serde::Serialize;
-
-enum LoadedStatusApiSubject {
-    Local(super::LoadedLocalStatusResponseSubject),
-    Remote {
-        status: RemoteStatus,
-        actor: RemoteActorRow,
-    },
-}
 
 #[derive(Debug, Serialize)]
 struct StatusSourceResponse {
@@ -145,24 +135,17 @@ pub(crate) async fn status_api_response(req: Request, ctx: RouteContext<()>) -> 
     {
         return Ok(response);
     }
-    let Some(status) =
-        resolve_status_reference(&detail.base.db, &detail.base.config, &detail.base.status_id)
-            .await?
-    else {
-        return Response::error("status not found", 404);
-    };
-
-    let Some(subject) = load_status_api_subject(
+    let Some(subject) = resolve_visible_stored_status(
         &detail.base.db,
         &detail.base.config,
         detail.viewer.as_ref(),
-        status,
+        &detail.base.status_id,
     )
     .await?
     else {
         return Response::error("status not found", 404);
     };
-    let response = build_status_api_document(
+    let response = render_resolved_status(
         &detail.base.db,
         &detail.base.config,
         detail.viewer.as_ref(),
@@ -180,68 +163,6 @@ pub(crate) async fn status_api_response(req: Request, ctx: RouteContext<()>) -> 
         return with_d1_bookmark(cached, &detail.base.session);
     }
     with_d1_bookmark(Response::from_json(&response)?, &detail.base.session)
-}
-
-async fn load_status_api_subject(
-    db: &D1Database,
-    config: &cfwdon_core::AppConfig,
-    viewer: Option<&cfwdon_domain::LocalAccount>,
-    status: ResolvedStatus,
-) -> Result<Option<LoadedStatusApiSubject>> {
-    match status {
-        ResolvedStatus::Local(status) => {
-            load_local_status_api_subject(db, config, viewer, status).await
-        }
-        ResolvedStatus::Remote(status) => load_remote_status_api_subject(db, viewer, status).await,
-    }
-}
-
-/// Render one status through the batched timeline preloads (a fixed number of
-/// D1 rounds instead of one query per response field).
-async fn build_status_api_document(
-    db: &D1Database,
-    config: &cfwdon_core::AppConfig,
-    viewer: Option<&cfwdon_domain::LocalAccount>,
-    subject: LoadedStatusApiSubject,
-) -> Result<serde_json::Value> {
-    let item = match subject {
-        LoadedStatusApiSubject::Local(subject) => StatusRenderItem::Local(subject.status),
-        LoadedStatusApiSubject::Remote { status, actor } => {
-            StatusRenderItem::Remote { status, actor }
-        }
-    };
-    Ok(render_status_items(db, config, viewer, vec![item])
-        .await?
-        .pop()
-        .unwrap_or(serde_json::Value::Null))
-}
-
-async fn load_local_status_api_subject(
-    db: &D1Database,
-    _config: &cfwdon_core::AppConfig,
-    viewer: Option<&cfwdon_domain::LocalAccount>,
-    status: LocalStatus,
-) -> Result<Option<LoadedStatusApiSubject>> {
-    match resolve_local_status_response_subject(db, viewer, status, None).await? {
-        Some(super::ResolvedLocalStatusResponseSubject::Loaded(subject)) => {
-            Ok(Some(LoadedStatusApiSubject::Local(subject)))
-        }
-        Some(super::ResolvedLocalStatusResponseSubject::Hidden) | None => Ok(None),
-    }
-}
-
-async fn load_remote_status_api_subject(
-    db: &D1Database,
-    viewer: Option<&cfwdon_domain::LocalAccount>,
-    status: RemoteStatus,
-) -> Result<Option<LoadedStatusApiSubject>> {
-    if !super::can_view_remote_status(db, &status, viewer).await? {
-        return Ok(None);
-    }
-    let Some(actor) = find_remote_actor_by_actor_uri(db, &status.actor_uri).await? else {
-        return Ok(None);
-    };
-    Ok(Some(LoadedStatusApiSubject::Remote { status, actor }))
 }
 
 fn context_response_with_async_refresh<T: Serialize>(
@@ -315,30 +236,23 @@ pub(crate) async fn status_context_response(
     let Some(detail) = resolve_status_detail_request_context(&req, &ctx).await? else {
         return Response::error("missing status id route parameter", 400);
     };
-    let Some(status) =
-        resolve_status_reference(&detail.base.db, &detail.base.config, &detail.base.status_id)
-            .await?
+    let Some(status) = resolve_visible_stored_status(
+        &detail.base.db,
+        &detail.base.config,
+        detail.viewer.as_ref(),
+        &detail.base.status_id,
+    )
+    .await?
     else {
         return Response::error("status not found", 404);
     };
 
     let response = match status {
-        ResolvedStatus::Local(status) => {
-            let Some(subject) = load_visible_local_status_response_subject(
-                &detail.base.db,
-                detail.viewer.as_ref(),
-                status,
-            )
-            .await?
-            else {
-                return Response::error("status not found", 404);
-            };
-            let super::LoadedLocalStatusResponseSubject {
-                status,
-                account: owner,
-                ..
-            } = subject;
-
+        ResolvedActionStatus::Local(AuthoredLocalStatus {
+            status,
+            account: owner,
+            ..
+        }) => {
             let context = build_local_status_context(
                 &detail.base.db,
                 &detail.base.config,
@@ -353,17 +267,7 @@ pub(crate) async fn status_context_response(
                 .then(|| finished_context_async_refresh_header(&detail.base.db, &status.id));
             context_response_with_async_refresh(header, &context)?
         }
-        ResolvedStatus::Remote(status) => {
-            if !super::can_view_remote_status(&detail.base.db, &status, detail.viewer.as_ref())
-                .await?
-            {
-                return Response::error("status not found", 404);
-            }
-            let Some(actor) =
-                find_remote_actor_by_actor_uri(&detail.base.db, &status.actor_uri).await?
-            else {
-                return Response::error("status not found", 404);
-            };
+        ResolvedActionStatus::Remote(status, actor) => {
             let (context, refreshing) = build_remote_status_context(
                 &detail.base.db,
                 &detail.base.config,

@@ -9,7 +9,7 @@ use crate::activitypub::{build_like_activity, build_undo_like_activity};
 use crate::delivery::queue_remote_actor_activity;
 use crate::request_utils::empty_page_response;
 use crate::response_cache::invalidate_status_api_cache;
-use crate::statuses::{AuthenticatedStatusActionContextResolution, ResolvedVisibleActionStatus};
+use crate::statuses::{AuthenticatedStatusActionContextResolution, ResolvedActionStatus};
 use worker::{Request, Response, Result, RouteContext};
 
 pub(crate) async fn favourite_status(req: Request, ctx: RouteContext<()>) -> Result<Response> {
@@ -33,7 +33,7 @@ pub(crate) async fn favourite_status(req: Request, ctx: RouteContext<()>) -> Res
     )
     .await?
     {
-        Some(ResolvedVisibleActionStatus::Local(subject)) => {
+        Some(ResolvedActionStatus::Local(subject)) => {
             upsert_favourite_local_status(
                 &action.auth.db,
                 &action.auth.config,
@@ -52,7 +52,7 @@ pub(crate) async fn favourite_status(req: Request, ctx: RouteContext<()>) -> Res
             .await?;
             Response::from_json(&response)
         }
-        Some(ResolvedVisibleActionStatus::Remote(status, actor)) => {
+        Some(ResolvedActionStatus::Remote(status, actor)) => {
             let existing = find_favourite_activity_by_target_uri(
                 &action.auth.db,
                 viewer.id(),
@@ -118,7 +118,7 @@ pub(crate) async fn unfavourite_status(req: Request, ctx: RouteContext<()>) -> R
     )
     .await?
     {
-        Some(ResolvedVisibleActionStatus::Local(subject)) => {
+        Some(ResolvedActionStatus::Local(subject)) => {
             delete_favourite_by_target_uri(
                 &action.auth.db,
                 viewer.id(),
@@ -135,7 +135,7 @@ pub(crate) async fn unfavourite_status(req: Request, ctx: RouteContext<()>) -> R
             .await?;
             Response::from_json(&response)
         }
-        Some(ResolvedVisibleActionStatus::Remote(status, actor)) => {
+        Some(ResolvedActionStatus::Remote(status, actor)) => {
             if let Some(row) = find_favourite_activity_by_target_uri(
                 &action.auth.db,
                 viewer.id(),

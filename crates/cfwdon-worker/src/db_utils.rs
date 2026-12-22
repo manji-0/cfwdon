@@ -46,6 +46,28 @@ pub(crate) fn sql_placeholders(start: usize, len: usize) -> String {
         .join(", ")
 }
 
+/// A predicate matching a set of ids, and the value to bind to its `?1`. One id
+/// is compared directly: D1 also bills the rows `json_each` yields.
+pub(crate) struct IdSet {
+    pub(crate) predicate: String,
+    pub(crate) binding: String,
+}
+
+impl IdSet {
+    pub(crate) fn new<S: AsRef<str>>(ids: &[S]) -> Self {
+        match ids {
+            [id] => Self {
+                predicate: "= ?1".to_owned(),
+                binding: id.as_ref().to_owned(),
+            },
+            _ => Self {
+                predicate: sql_in_json_each(1),
+                binding: json_string_array(ids),
+            },
+        }
+    }
+}
+
 /// SQL fragment `IN (SELECT value FROM json_each(?N))` — one bind for any list size.
 pub(crate) fn sql_in_json_each(bind_index: usize) -> String {
     format!("IN (SELECT value FROM json_each(?{bind_index}))")
@@ -86,8 +108,8 @@ pub(crate) async fn count_rows(db: &D1Database, sql: &str, value: &str) -> Resul
 #[cfg(test)]
 mod tests {
     use super::{
-        D1_MAX_BOUND_PARAMETERS, deserialize_d1_row_values, json_string_array, sql_in_json_each,
-        sql_placeholders, unique_ordered_refs,
+        D1_MAX_BOUND_PARAMETERS, IdSet, deserialize_d1_row_values, json_string_array,
+        sql_in_json_each, sql_placeholders, unique_ordered_refs,
     };
     use cfwdon_domain::LocalAccountRecord;
     use serde::Deserialize;
@@ -132,6 +154,19 @@ mod tests {
     fn sql_in_json_each_uses_a_single_numbered_bind() {
         assert_eq!(sql_in_json_each(1), "IN (SELECT value FROM json_each(?1))");
         assert_eq!(sql_in_json_each(3), "IN (SELECT value FROM json_each(?3))");
+    }
+
+    #[test]
+    fn id_set_compares_a_single_id_directly() {
+        let one = IdSet::new(&["a"]);
+        assert_eq!(
+            (one.predicate.as_str(), one.binding.as_str()),
+            ("= ?1", "a")
+        );
+
+        let two = IdSet::new(&["a", "b"]);
+        assert_eq!(two.predicate, sql_in_json_each(1));
+        assert_eq!(two.binding, r#"["a","b"]"#);
     }
 
     #[test]

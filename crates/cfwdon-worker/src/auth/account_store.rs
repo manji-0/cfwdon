@@ -1,6 +1,7 @@
 use crate::crypto_keys::generate_account_key_material;
+use crate::db_utils::IdSet;
 use crate::secret_storage::{decrypt_secret, encrypt_secret, is_encrypted_secret};
-use crate::tracked_d1::D1Database;
+use crate::tracked_d1::{D1Database, D1PreparedStatement};
 use cfwdon_core::AppConfig;
 use cfwdon_domain::{LocalAccount, LocalAccountRecord};
 use worker::d1::D1Type;
@@ -242,6 +243,21 @@ async fn find_account_where(
         .first::<LocalAccountRecord>(None)
         .await?;
     Ok(row.map(LocalAccount::from_record))
+}
+
+/// The approved authors of the local statuses in `status_ids`; a pending author
+/// is not found. For a batch that also reads the statuses.
+pub(crate) fn approved_status_authors_statement(
+    db: &D1Database,
+    status_ids: &IdSet,
+) -> Result<D1PreparedStatement> {
+    db.prepare(format!(
+        "{ACCOUNT_SELECT}
+         WHERE id IN (SELECT account_id FROM statuses WHERE id {})
+           AND {APPROVED_ONLY}",
+        status_ids.predicate
+    ))
+    .bind_refs(&D1Type::Text(&status_ids.binding))
 }
 
 /// An approved account by id; a pending one is not found.

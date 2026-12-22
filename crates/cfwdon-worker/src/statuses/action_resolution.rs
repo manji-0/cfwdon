@@ -1,8 +1,9 @@
 use super::{
-    LocalAccount, find_local_status_by_object_uri, find_remote_statuses_with_actors_by_ids,
-    find_status_by_id, find_statuses_by_ids, load_visible_local_status_response_subject,
+    AuthoredLocalStatus, LocalAccount, can_view_local_status, can_view_remote_status,
+    find_authored_local_status, find_authored_local_statuses, find_local_status_by_object_uri,
+    find_remote_statuses_with_actors_by_ids,
 };
-use crate::auth::{find_account_by_id, find_authenticated_local_account};
+use crate::auth::find_authenticated_local_account;
 use crate::db_session::bind_request_d1;
 use crate::remote::{
     find_remote_status_by_id, find_remote_status_by_url_or_object_uri, resolve_remote_status_by_url,
@@ -10,10 +11,10 @@ use crate::remote::{
 use crate::request_utils::status_id_from_context;
 use crate::runtime_config::load_config;
 use crate::store::remote::{RemoteActorRow, find_remote_actor_by_actor_uri};
-use crate::timelines::{StatusRenderItem, render_status_items};
+use crate::timelines::{StatusRenderItem, render_authored_status_items};
 use crate::tracked_d1::D1Database;
 use cfwdon_core::AppConfig;
-use cfwdon_domain::{LocalStatus, RemoteStatus};
+use cfwdon_domain::RemoteStatus;
 use serde::Deserialize;
 use std::collections::HashMap;
 use worker::{Error, Request, Response, Result, RouteContext};
@@ -23,12 +24,7 @@ pub(crate) struct StatusActionQuery {
 }
 
 pub(crate) enum ResolvedActionStatus {
-    Local(LocalStatus),
-    Remote(RemoteStatus, RemoteActorRow),
-}
-
-pub(crate) enum ResolvedVisibleActionStatus {
-    Local(super::LoadedLocalStatusResponseSubject),
+    Local(AuthoredLocalStatus),
     Remote(RemoteStatus, RemoteActorRow),
 }
 
@@ -110,26 +106,91 @@ pub(crate) async fn resolve_authenticated_status_action_context(
     ))
 }
 
-pub(crate) async fn resolve_action_status(
+async fn resolve_action_status(
     db: &D1Database,
-    config: &cfwdon_core::AppConfig,
+    config: &AppConfig,
     status_id: &str,
     action_uri: Option<&str>,
 ) -> Result<Option<ResolvedActionStatus>> {
-    if action_uri.is_some() && normalized_action_uri(action_uri).is_none() {
-        return Err(Error::RustError(
-            "uri query parameter must not be empty".to_owned(),
-        ));
+    let (stored, uri) = match action_uri {
+        Some(action_uri) => {
+            let uri = normalized_action_uri(Some(action_uri)).ok_or_else(|| {
+                Error::RustError("uri query parameter must not be empty".to_owned())
+            })?;
+            (resolve_stored_status_by_uri(db, config, &uri).await?, uri)
+        }
+        None => (
+            resolve_stored_status(db, config, status_id).await?,
+            decoded_status_id(status_id),
+        ),
+    };
+    if stored.is_some() {
+        return Ok(stored);
     }
+    Ok(resolve_remote_status_by_url(db, config, &uri)
+        .await
+        .ok()
+        .flatten()
+        .map(|(status, actor)| ResolvedActionStatus::Remote(status, actor)))
+}
 
-    if let Some(action_uri) = normalized_action_uri(action_uri) {
-        return resolve_action_uri_reference(db, config, &action_uri).await;
+/// The status `status_id` that `viewer` may act on. Fetches an unknown remote
+/// status by its URI.
+pub(crate) async fn resolve_visible_action_status(
+    db: &D1Database,
+    config: &AppConfig,
+    viewer: &LocalAccount,
+    status_id: &str,
+    action_uri: Option<&str>,
+) -> Result<Option<ResolvedActionStatus>> {
+    match resolve_action_status(db, config, status_id, action_uri).await? {
+        Some(status) => visible_to(db, Some(viewer), status).await,
+        None => Ok(None),
     }
+}
 
-    if let Some(status) = find_status_by_id(db, status_id).await?
-        && find_account_by_id(db, &status.account_id).await?.is_some()
-    {
-        return Ok(Some(ResolvedActionStatus::Local(status)));
+/// The stored status `status_id`, an id or a URI, that `viewer` may see.
+pub(crate) async fn resolve_visible_stored_status(
+    db: &D1Database,
+    config: &AppConfig,
+    viewer: Option<&LocalAccount>,
+    status_id: &str,
+) -> Result<Option<ResolvedActionStatus>> {
+    match resolve_stored_status(db, config, status_id).await? {
+        Some(status) => visible_to(db, viewer, status).await,
+        None => Ok(None),
+    }
+}
+
+async fn visible_to(
+    db: &D1Database,
+    viewer: Option<&LocalAccount>,
+    resolved: ResolvedActionStatus,
+) -> Result<Option<ResolvedActionStatus>> {
+    let visible = match &resolved {
+        ResolvedActionStatus::Local(subject) => {
+            can_view_local_status(db, &subject.status, viewer, &subject.account).await?
+        }
+        ResolvedActionStatus::Remote(status, _) => {
+            can_view_remote_status(db, status, viewer).await?
+        }
+    };
+    Ok(visible.then_some(resolved))
+}
+
+fn decoded_status_id(status_id: &str) -> String {
+    urlencoding::decode(status_id)
+        .map(|decoded| decoded.into_owned())
+        .unwrap_or_else(|_| status_id.to_owned())
+}
+
+async fn resolve_stored_status(
+    db: &D1Database,
+    config: &AppConfig,
+    status_id: &str,
+) -> Result<Option<ResolvedActionStatus>> {
+    if let Some(subject) = find_authored_local_status(db, status_id).await? {
+        return Ok(Some(ResolvedActionStatus::Local(subject)));
     }
 
     if let Some(status) = find_remote_status_by_id(db, status_id).await?
@@ -138,75 +199,80 @@ pub(crate) async fn resolve_action_status(
         return Ok(Some(ResolvedActionStatus::Remote(status, actor)));
     }
 
-    let decoded_status_id = urlencoding::decode(status_id)
-        .map(|decoded| decoded.into_owned())
-        .unwrap_or_else(|_| status_id.to_owned());
-    resolve_action_uri_reference(db, config, &decoded_status_id).await
+    resolve_stored_status_by_uri(db, config, &decoded_status_id(status_id)).await
 }
 
-pub(crate) async fn resolve_visible_action_status(
+async fn resolve_stored_status_by_uri(
     db: &D1Database,
-    config: &cfwdon_core::AppConfig,
-    viewer: &LocalAccount,
-    status_id: &str,
-    action_uri: Option<&str>,
-) -> Result<Option<ResolvedVisibleActionStatus>> {
-    match resolve_action_status(db, config, status_id, action_uri).await? {
-        Some(ResolvedActionStatus::Local(status)) => Ok(
-            load_visible_local_status_response_subject(db, Some(viewer), status)
-                .await?
-                .map(ResolvedVisibleActionStatus::Local),
-        ),
-        Some(ResolvedActionStatus::Remote(status, actor)) => {
-            if !super::can_view_remote_status(db, &status, Some(viewer)).await? {
-                return Ok(None);
-            }
-            Ok(Some(ResolvedVisibleActionStatus::Remote(status, actor)))
-        }
-        None => Ok(None),
-    }
-}
-
-async fn resolve_action_uri_reference(
-    db: &D1Database,
-    config: &cfwdon_core::AppConfig,
-    value: &str,
+    config: &AppConfig,
+    uri: &str,
 ) -> Result<Option<ResolvedActionStatus>> {
-    if let Some(status) = find_local_status_by_object_uri(db, config, value).await?
-        && find_account_by_id(db, &status.account_id).await?.is_some()
+    if let Some(status) = find_local_status_by_object_uri(db, config, uri).await?
+        && let Some(subject) = find_authored_local_status(db, &status.id).await?
     {
-        return Ok(Some(ResolvedActionStatus::Local(status)));
+        return Ok(Some(ResolvedActionStatus::Local(subject)));
     }
 
-    if let Some(status) = find_remote_status_by_url_or_object_uri(db, value).await?
+    if let Some(status) = find_remote_status_by_url_or_object_uri(db, uri).await?
         && let Some(actor) = find_remote_actor_by_actor_uri(db, &status.actor_uri).await?
     {
-        return Ok(Some(ResolvedActionStatus::Remote(status, actor)));
-    }
-
-    if let Ok(Some((status, actor))) = resolve_remote_status_by_url(db, config, value).await {
         return Ok(Some(ResolvedActionStatus::Remote(status, actor)));
     }
 
     Ok(None)
 }
 
-/// Render the acting viewer's status response through the batched preloads.
-pub(crate) async fn build_local_action_status_response(
+/// Render one status whose author and media are at hand, through the batched
+/// preloads.
+pub(crate) async fn render_resolved_status(
     db: &D1Database,
     config: &AppConfig,
-    viewer: &LocalAccount,
-    subject: super::LoadedLocalStatusResponseSubject,
+    viewer: Option<&LocalAccount>,
+    resolved: ResolvedActionStatus,
 ) -> Result<serde_json::Value> {
-    Ok(render_status_items(
+    let (item, accounts_by_id, media_by_status_id) = match resolved {
+        ResolvedActionStatus::Local(AuthoredLocalStatus {
+            status,
+            account,
+            media,
+        }) => (
+            StatusRenderItem::Local(status.clone()),
+            HashMap::from([(account.id().to_owned(), account)]),
+            HashMap::from([(status.id, media)]),
+        ),
+        ResolvedActionStatus::Remote(status, actor) => (
+            StatusRenderItem::Remote { status, actor },
+            HashMap::new(),
+            HashMap::new(),
+        ),
+    };
+    Ok(render_authored_status_items(
         db,
         config,
-        Some(viewer),
-        vec![StatusRenderItem::Local(subject.status)],
+        viewer,
+        vec![item],
+        &accounts_by_id,
+        media_by_status_id,
     )
     .await?
     .pop()
     .unwrap_or(serde_json::Value::Null))
+}
+
+/// The acting viewer's response for a local status.
+pub(crate) async fn build_local_action_status_response(
+    db: &D1Database,
+    config: &AppConfig,
+    viewer: &LocalAccount,
+    subject: AuthoredLocalStatus,
+) -> Result<serde_json::Value> {
+    render_resolved_status(
+        db,
+        config,
+        Some(viewer),
+        ResolvedActionStatus::Local(subject),
+    )
+    .await
 }
 
 pub(crate) async fn build_saved_status_collection_response<
@@ -239,25 +305,35 @@ where
         .filter_map(|entry| remote_status_id(entry).map(str::to_owned))
         .collect::<Vec<_>>();
     let (local_statuses, remote_statuses) = futures_util::try_join!(
-        find_statuses_by_ids(db, &local_status_ids),
+        find_authored_local_statuses(db, &local_status_ids),
         find_remote_statuses_with_actors_by_ids(db, &remote_status_ids),
     )?;
     // Visibility checks run concurrently; rendering is one batched pass below.
-    let visible_local = futures_util::future::try_join_all(
-        local_statuses
-            .into_iter()
-            .map(|status| load_visible_local_status_response_subject(db, Some(viewer), status)),
-    )
-    .await?
-    .into_iter()
-    .flatten()
-    .map(|subject| (subject.status.id.clone(), subject.status))
-    .collect::<HashMap<_, _>>();
+    let visible =
+        futures_util::future::try_join_all(local_statuses.iter().map(|subject| {
+            can_view_local_status(db, &subject.status, Some(viewer), &subject.account)
+        }))
+        .await?;
+    let mut visible_local = HashMap::new();
+    let mut accounts_by_id = HashMap::new();
+    let mut media_by_status_id = HashMap::new();
+    for (subject, visible) in local_statuses.into_iter().zip(visible) {
+        if !visible {
+            continue;
+        }
+        let AuthoredLocalStatus {
+            status,
+            account,
+            media,
+        } = subject;
+        accounts_by_id.insert(account.id().to_owned(), account);
+        media_by_status_id.insert(status.id.clone(), media);
+        visible_local.insert(status.id.clone(), status);
+    }
     let mut remote_by_id = remote_statuses
         .into_iter()
         .map(|(status, actor)| (status.id.clone(), (status, actor)))
         .collect::<HashMap<_, _>>();
-    let mut visible_local = visible_local;
 
     let mut ordered = Vec::new();
     for entry in entries {
@@ -287,8 +363,17 @@ where
     )?;
     let items = ordered.into_iter().map(|(_, item)| item).collect();
 
-    let mut response =
-        Response::from_json(&render_status_items(db, config, Some(viewer), items).await?)?;
+    let mut response = Response::from_json(
+        &render_authored_status_items(
+            db,
+            config,
+            Some(viewer),
+            items,
+            &accounts_by_id,
+            media_by_status_id,
+        )
+        .await?,
+    )?;
     if let Some(link) = link {
         response.headers_mut().set("Link", &link)?;
     }

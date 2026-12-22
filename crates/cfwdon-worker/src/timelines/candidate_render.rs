@@ -628,6 +628,33 @@ pub(crate) async fn render_status_item_entries(
     .await
 }
 
+/// [`render_status_items`] for a caller that already holds the authors and
+/// media of its local statuses.
+pub(crate) async fn render_authored_status_items(
+    db: &D1Database,
+    config: &AppConfig,
+    viewer: Option<&LocalAccount>,
+    items: Vec<StatusRenderItem>,
+    local_accounts_by_id: &HashMap<String, LocalAccount>,
+    media_by_status_id: HashMap<String, Vec<MediaAttachmentRow>>,
+) -> Result<Vec<serde_json::Value>> {
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
+    let viewer_context = load_viewer_render_context(db, viewer).await?;
+    let entries = render_loaded_status_items(
+        db,
+        config,
+        viewer,
+        items,
+        local_accounts_by_id,
+        media_by_status_id,
+        viewer_context,
+    )
+    .await?;
+    Ok(entries.into_iter().map(|(_, _, value)| value).collect())
+}
+
 /// The viewer's filters and thread-mute flag; both `None` when signed out.
 #[derive(Default)]
 pub(crate) struct ViewerRenderContext {

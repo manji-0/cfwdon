@@ -1,12 +1,16 @@
 use super::{find_remote_statuses_with_actors_by_ids, status_from_record, statuses_from_records};
 use crate::activitypub::local_status_identity_from_uri;
-use crate::auth::find_account_by_id;
-use crate::db_utils::{d1_results, json_string_array, sql_in_json_each, unique_ordered_refs};
+use crate::auth::{approved_status_authors_statement, find_account_by_id};
+use crate::db_utils::{
+    IdSet, d1_results, json_string_array, sql_in_json_each, unique_ordered_refs,
+};
 use crate::identity::remote_account_rest_id;
+use crate::media::{media_by_status_id_from_result, media_by_status_ids_statement};
+use crate::store::media::MediaAttachmentRow;
 use crate::timelines::{append_local_status_id_cursor_parts, format_with_clauses};
-use crate::tracked_d1::D1Database;
+use crate::tracked_d1::{D1Database, D1PreparedStatement};
 use cfwdon_core::AppConfig;
-use cfwdon_domain::{LocalStatus, LocalStatusRecord};
+use cfwdon_domain::{LocalAccount, LocalAccountRecord, LocalStatus, LocalStatusRecord};
 use std::collections::HashMap;
 use worker::d1::D1Type;
 use worker::{Error, Result};
@@ -64,17 +68,80 @@ pub(crate) async fn find_statuses_by_ids(
         return Ok(Vec::new());
     }
 
-    let ids_json = json_string_array(&ids);
-    let sql = format!(
+    let result = statuses_by_ids_statement(db, &IdSet::new(&ids))?
+        .all()
+        .await?;
+    d1_results::<LocalStatusRecord>(&result).and_then(statuses_from_records)
+}
+
+fn statuses_by_ids_statement(db: &D1Database, status_ids: &IdSet) -> Result<D1PreparedStatement> {
+    db.prepare(format!(
         "SELECT id, account_id, ap_id, in_reply_to_id, in_reply_to_account_id, boost_of_uri, quote_of_uri, content_html, text_content, spoiler_text, visibility, sensitive, language, quote_approval_policy, quote_state, application_id, card_json, created_at, updated_at
          FROM statuses
          WHERE id {}",
-        sql_in_json_each(1)
-    );
-    let binding = D1Type::Text(ids_json.as_str());
-    let result = db.prepare(&sql).bind_refs(&binding)?.all().await?;
+        status_ids.predicate
+    ))
+    .bind_refs(&D1Type::Text(&status_ids.binding))
+}
 
-    d1_results::<LocalStatusRecord>(&result).and_then(statuses_from_records)
+/// A local status with its approved author and its media.
+pub(crate) struct AuthoredLocalStatus {
+    pub(crate) status: LocalStatus,
+    pub(crate) account: LocalAccount,
+    pub(crate) media: Vec<MediaAttachmentRow>,
+}
+
+/// The statuses of `status_ids` with their authors and media, in one D1 round
+/// trip. A status whose author is pending or gone is left out. Says nothing
+/// about who may see a status.
+pub(crate) async fn find_authored_local_statuses(
+    db: &D1Database,
+    status_ids: &[String],
+) -> Result<Vec<AuthoredLocalStatus>> {
+    let ids = unique_ordered_refs(status_ids);
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let id_set = IdSet::new(&ids);
+    let results = db
+        .batch(vec![
+            statuses_by_ids_statement(db, &id_set)?,
+            approved_status_authors_statement(db, &id_set)?,
+            media_by_status_ids_statement(db, &id_set)?,
+        ])
+        .await?;
+    let [statuses, authors, media] = results.as_slice() else {
+        return Err(Error::RustError(
+            "a batch of three statements must return three results".to_owned(),
+        ));
+    };
+    let authors_by_id = d1_results::<LocalAccountRecord>(authors)?
+        .into_iter()
+        .map(|record| (record.id.clone(), LocalAccount::from_record(record)))
+        .collect::<HashMap<_, _>>();
+    let mut media_by_status_id = media_by_status_id_from_result(media)?;
+    Ok(d1_results::<LocalStatusRecord>(statuses)
+        .and_then(statuses_from_records)?
+        .into_iter()
+        .filter_map(|status| {
+            Some(AuthoredLocalStatus {
+                account: authors_by_id.get(&status.account_id)?.clone(),
+                media: media_by_status_id.remove(&status.id).unwrap_or_default(),
+                status,
+            })
+        })
+        .collect())
+}
+
+/// [`find_authored_local_statuses`] for one id.
+pub(crate) async fn find_authored_local_status(
+    db: &D1Database,
+    status_id: &str,
+) -> Result<Option<AuthoredLocalStatus>> {
+    Ok(find_authored_local_statuses(db, &[status_id.to_owned()])
+        .await?
+        .pop())
 }
 
 pub(crate) async fn find_status_by_ap_id(

@@ -7,7 +7,7 @@ use super::{
 };
 use crate::delivery::{enqueue_announce_activity, enqueue_undo_announce_activity};
 use crate::response_cache::invalidate_status_api_cache;
-use crate::statuses::{AuthenticatedStatusActionContextResolution, ResolvedVisibleActionStatus};
+use crate::statuses::{AuthenticatedStatusActionContextResolution, ResolvedActionStatus};
 use cfwdon_domain::Visibility;
 use serde::Deserialize;
 use worker::{Error, Request, Response, Result, RouteContext};
@@ -74,7 +74,7 @@ pub(crate) async fn reblog_status(req: &mut Request, ctx: RouteContext<()>) -> R
     )
     .await?
     {
-        Some(ResolvedVisibleActionStatus::Local(subject)) => {
+        Some(ResolvedActionStatus::Local(subject)) => {
             let Some(visibility) = reblog_visibility(
                 subject.status.visibility,
                 viewer.id() == subject.account.id(),
@@ -122,13 +122,10 @@ pub(crate) async fn reblog_status(req: &mut Request, ctx: RouteContext<()>) -> R
             .await?;
             invalidate_status_api_cache(&ctx, &action.status_id).await;
             // The wrapper was just written by this request and has no media or reply.
-            let wrapper_subject = super::LoadedLocalStatusResponseSubject {
+            let wrapper_subject = super::AuthoredLocalStatus {
                 status: wrapper,
                 account: viewer.clone(),
-                preload: super::LocalStatusResponsePreload {
-                    media: Vec::new(),
-                    in_reply_to_account_id: None,
-                },
+                media: Vec::new(),
             };
             let response = build_local_action_status_response(
                 &action.auth.db,
@@ -139,7 +136,7 @@ pub(crate) async fn reblog_status(req: &mut Request, ctx: RouteContext<()>) -> R
             .await?;
             Response::from_json(&response)
         }
-        Some(ResolvedVisibleActionStatus::Remote(status, actor)) => {
+        Some(ResolvedActionStatus::Remote(status, actor)) => {
             let Some(visibility) = reblog_visibility(
                 status.visibility,
                 false,
@@ -185,13 +182,10 @@ pub(crate) async fn reblog_status(req: &mut Request, ctx: RouteContext<()>) -> R
             .await?;
             invalidate_status_api_cache(&ctx, &action.status_id).await;
             // The wrapper was just written by this request and has no media or reply.
-            let wrapper_subject = super::LoadedLocalStatusResponseSubject {
+            let wrapper_subject = super::AuthoredLocalStatus {
                 status: wrapper,
                 account: viewer.clone(),
-                preload: super::LocalStatusResponsePreload {
-                    media: Vec::new(),
-                    in_reply_to_account_id: None,
-                },
+                media: Vec::new(),
             };
             let response = build_local_action_status_response(
                 &action.auth.db,
@@ -227,7 +221,7 @@ pub(crate) async fn unreblog_status(req: Request, ctx: RouteContext<()>) -> Resu
     )
     .await?
     {
-        Some(ResolvedVisibleActionStatus::Local(subject)) => {
+        Some(ResolvedActionStatus::Local(subject)) => {
             let target_uri = local_status_target_uri(&subject.status);
             if let Some(row) =
                 find_reblog_activity_by_target_uri(&action.auth.db, viewer.id(), &target_uri)
@@ -259,7 +253,7 @@ pub(crate) async fn unreblog_status(req: Request, ctx: RouteContext<()>) -> Resu
             .await?;
             Response::from_json(&response)
         }
-        Some(ResolvedVisibleActionStatus::Remote(status, actor)) => {
+        Some(ResolvedActionStatus::Remote(status, actor)) => {
             if let Some(row) =
                 find_reblog_activity_by_target_uri(&action.auth.db, viewer.id(), &status.object_uri)
                     .await?

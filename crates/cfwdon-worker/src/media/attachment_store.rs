@@ -1,4 +1,4 @@
-use crate::db_utils::{d1_results, json_string_array, sql_in_json_each};
+use crate::db_utils::{IdSet, d1_results, json_string_array, sql_in_json_each};
 use crate::delivery::{
     enqueue_addressed_create_activity, enqueue_direct_create_activity,
     outbox_create_insert_statement_with_attachments,
@@ -7,12 +7,12 @@ use crate::media::{UpdateMediaRequest, has_dimension_parser, parse_media_focus};
 use crate::store::media::{
     MediaAttachmentRow, OrphanMediaRow, find_media_attachment_by_id, require_media_attachment_by_id,
 };
-use crate::tracked_d1::D1Database;
+use crate::tracked_d1::{D1Database, D1PreparedStatement};
 use cfwdon_core::AppConfig;
 use cfwdon_domain::{LocalAccount, LocalStatus};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
-use worker::d1::D1Type;
+use worker::d1::{D1Result, D1Type};
 use worker::{Error, Result};
 
 #[derive(Clone, Debug, Deserialize)]
@@ -109,18 +109,33 @@ pub(crate) async fn find_media_attachments_by_status_ids(
         return Ok(HashMap::new());
     }
 
-    let ids_json = json_string_array(&ids);
-    let sql = format!(
+    let result = media_by_status_ids_statement(db, &IdSet::new(&ids))?
+        .all()
+        .await?;
+    media_by_status_id_from_result(&result)
+}
+
+/// The media of the local statuses in `status_ids`.
+pub(crate) fn media_by_status_ids_statement(
+    db: &D1Database,
+    status_ids: &IdSet,
+) -> Result<D1PreparedStatement> {
+    db.prepare(format!(
         "SELECT id, account_id, status_id, object_key, content_type, description, focus_x, focus_y, width, height, created_at
          FROM media_attachments
          WHERE status_id {}
          ORDER BY status_id ASC, created_at ASC, id ASC",
-        sql_in_json_each(1)
-    );
-    let binding = D1Type::Text(ids_json.as_str());
-    let result = db.prepare(&sql).bind_refs(&binding)?.all().await?;
+        status_ids.predicate
+    ))
+    .bind_refs(&D1Type::Text(&status_ids.binding))
+}
+
+/// The rows of [`media_by_status_ids_statement`], grouped by status.
+pub(crate) fn media_by_status_id_from_result(
+    result: &D1Result,
+) -> Result<HashMap<String, Vec<MediaAttachmentRow>>> {
     let mut by_status_id = HashMap::new();
-    for row in d1_results::<MediaAttachmentRow>(&result)? {
+    for row in d1_results::<MediaAttachmentRow>(result)? {
         by_status_id
             .entry(row.status_id.clone().unwrap_or_default())
             .or_insert_with(Vec::new)
