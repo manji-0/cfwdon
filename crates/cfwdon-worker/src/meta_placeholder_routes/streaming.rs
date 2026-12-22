@@ -4,6 +4,7 @@ mod auth;
 mod batches;
 mod budget;
 mod channels;
+mod home_batch;
 mod hub_routing;
 mod poll;
 mod sse;

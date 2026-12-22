@@ -4,9 +4,9 @@ use super::batches::{
     streaming_public_batch,
 };
 use super::budget::{streaming_error_is_subrequest_limit, streaming_poll_budget_exhausted};
+use super::home_batch::streaming_home_batch;
 use super::status_deltas::streaming_status_delta_events;
 use crate::filters::load_latest_filter_updated_at;
-use crate::streaming_home_batch::streaming_home_batch;
 use crate::streaming_types::{StreamingBatch, StreamingEvent, StreamingLoopState};
 use crate::tracked_d1::D1Database;
 use worker::{Result, console_error};
@@ -174,10 +174,12 @@ pub(super) async fn streaming_batch_for_stream(
     viewer: Option<&cfwdon_domain::LocalAccount>,
     state: &StreamingLoopState,
 ) -> Result<StreamingBatch> {
+    let since_id = state.since_id.as_deref();
+    let is_initial_poll = !state.initialized;
     match stream_name {
         "user" => {
             let viewer = required_streaming_viewer(viewer, "user")?;
-            streaming_home_batch(db, config, viewer, state.since_id.as_deref()).await
+            streaming_home_batch(db, config, viewer, since_id, is_initial_poll).await
         }
         "user:notification" => {
             let viewer = required_streaming_viewer(viewer, "notification")?;
@@ -185,20 +187,20 @@ pub(super) async fn streaming_batch_for_stream(
                 db,
                 config,
                 viewer,
-                state.since_id.as_deref(),
+                since_id,
                 state.notification_min_created_at.as_deref(),
-                !state.initialized,
+                is_initial_poll,
             )
             .await
         }
         "list" => {
             let viewer = required_streaming_viewer(viewer, "list")?;
             let list_id = required_streaming_list_id(list)?;
-            streaming_list_batch(db, config, viewer, list_id, state.since_id.as_deref()).await
+            streaming_list_batch(db, config, viewer, list_id, since_id, is_initial_poll).await
         }
         "direct" => {
             let viewer = required_streaming_viewer(viewer, "direct")?;
-            streaming_direct_batch(db, config, viewer, state.since_id.as_deref()).await
+            streaming_direct_batch(db, config, viewer, since_id, is_initial_poll).await
         }
         _ => {
             streaming_public_batch(
@@ -207,7 +209,8 @@ pub(super) async fn streaming_batch_for_stream(
                 viewer,
                 stream_name,
                 tag,
-                state.since_id.as_deref(),
+                since_id,
+                is_initial_poll,
             )
             .await
         }

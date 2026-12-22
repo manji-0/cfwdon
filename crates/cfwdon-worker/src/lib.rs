@@ -109,7 +109,6 @@ mod statuses;
 mod store;
 mod stream_hub;
 mod stream_hub_publish;
-mod streaming_home_batch;
 mod streaming_types;
 mod suggestions;
 mod tag_actions;

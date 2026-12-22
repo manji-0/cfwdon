@@ -1,4 +1,5 @@
 use crate::auth::find_account_by_id;
+use crate::db_utils::{d1_results, json_string_array, sql_in_json_each};
 use crate::media::find_media_attachments_by_status_id;
 use crate::remote::{find_remote_status_by_id, load_remote_status_updated_at};
 use crate::statuses::{
@@ -11,8 +12,10 @@ use crate::streaming_types::StreamingEvent;
 use crate::time_html::now_iso_string;
 use crate::tracked_d1::D1Database;
 use cfwdon_domain::{LocalStatus, RemoteStatus};
+use serde::Deserialize;
 use std::collections::HashSet;
 use worker::Result;
+use worker::d1::D1Type;
 
 pub(super) async fn streaming_status_delta_events(
     db: &D1Database,
@@ -23,8 +26,24 @@ pub(super) async fn streaming_status_delta_events(
     updated_status_ids: &mut HashSet<String>,
 ) -> Result<Vec<StreamingEvent>> {
     let mut events = Vec::new();
+    let pending_status_ids = tracked_status_ids
+        .iter()
+        .rev()
+        .take(200)
+        .filter(|status_id| {
+            !streaming_status_delta_already_recorded(
+                status_id,
+                deleted_status_ids,
+                updated_status_ids,
+            )
+        })
+        .collect::<Vec<_>>();
+    let unedited_status_ids = load_unedited_status_ids(db, &pending_status_ids).await?;
 
-    for status_id in tracked_status_ids.iter().rev().take(200) {
+    for status_id in pending_status_ids {
+        if unedited_status_ids.contains(status_id) {
+            continue;
+        }
         append_streaming_status_delta_event(
             db,
             config,
@@ -40,7 +59,45 @@ pub(super) async fn streaming_status_delta_events(
     Ok(events)
 }
 
-pub(super) async fn append_streaming_status_delta_event(
+#[derive(Deserialize)]
+struct StatusIdRow {
+    id: String,
+}
+
+fn unedited_status_ids_sql() -> String {
+    let in_ids = sql_in_json_each(1);
+    format!(
+        "SELECT id FROM statuses
+         WHERE id {in_ids} AND (updated_at IS NULL OR updated_at = created_at)
+         UNION ALL
+         SELECT id FROM remote_statuses
+         WHERE id {in_ids} AND (updated_at IS NULL OR updated_at = published_at)"
+    )
+}
+
+/// The ids whose status still exists as published. They have no event to
+/// send, so one query settles nearly every tracked status of a poll.
+async fn load_unedited_status_ids(
+    db: &D1Database,
+    status_ids: &[&String],
+) -> Result<HashSet<String>> {
+    if status_ids.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let ids_json = json_string_array(status_ids);
+    let binding = D1Type::Text(ids_json.as_str());
+    let result = db
+        .prepare(unedited_status_ids_sql())
+        .bind_refs(&binding)?
+        .all()
+        .await?;
+    Ok(d1_results::<StatusIdRow>(&result)?
+        .into_iter()
+        .map(|row| row.id)
+        .collect())
+}
+
+async fn append_streaming_status_delta_event(
     db: &D1Database,
     config: &cfwdon_core::AppConfig,
     viewer: Option<&cfwdon_domain::LocalAccount>,
@@ -49,10 +106,6 @@ pub(super) async fn append_streaming_status_delta_event(
     updated_status_ids: &mut HashSet<String>,
     events: &mut Vec<StreamingEvent>,
 ) -> Result<()> {
-    if streaming_status_delta_already_recorded(status_id, deleted_status_ids, updated_status_ids) {
-        return Ok(());
-    }
-
     if let Some(status) = find_status_by_id(db, status_id).await? {
         if let Some(event) =
             streaming_local_status_update_event(db, config, viewer, &status).await?

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 import sys
@@ -292,6 +293,38 @@ def assert_remote_purge_slices(conn: sqlite3.Connection) -> None:
     probes = re.findall(r"'(\w+) ref USING", plan)
     if probes != ["SEARCH"] * 6:
         raise RuntimeError(f"remote purge reference probes must seek, got:\n{plan}")
+
+
+STATUS_DELTAS_RS = (
+    REPO_ROOT
+    / "crates/cfwdon-worker/src/meta_placeholder_routes/streaming/status_deltas.rs"
+)
+
+
+def assert_stream_delta_probe(conn: sqlite3.Connection) -> None:
+    """The unedited-status probe runs on every stream poll: it must seek both
+    status tables by id, and leave edited and deleted statuses out."""
+    match = re.search(
+        r'fn unedited_status_ids_sql\(\) -> String \{.*?"(SELECT.*?)"',
+        STATUS_DELTAS_RS.read_text(),
+        re.DOTALL,
+    )
+    if match is None:
+        raise RuntimeError("unedited_status_ids_sql not found in status_deltas.rs")
+    sql = match.group(1).replace("{in_ids}", "IN (SELECT value FROM json_each(?1))")
+    plan = plan_text(conn, sql, ('["status-1"]',))
+    if re.search(r"'SCAN (statuses|remote_statuses)\b", plan) or plan.count("SEARCH") != 2:
+        raise RuntimeError(f"stream delta probe must seek by id, got:\n{plan}")
+
+    ids = [row[0] for row in conn.execute("SELECT id FROM statuses ORDER BY id LIMIT 2")]
+    conn.execute("SAVEPOINT stream_delta")
+    conn.execute("UPDATE statuses SET updated_at = created_at WHERE id = ?", (ids[0],))
+    conn.execute("UPDATE statuses SET updated_at = '2099-01-01' WHERE id = ?", (ids[1],))
+    unedited = conn.execute(sql, (json.dumps([*ids, "deleted"]),)).fetchall()
+    conn.execute("ROLLBACK TO stream_delta")
+    conn.execute("RELEASE stream_delta")
+    if unedited != [(ids[0],)]:
+        raise RuntimeError(f"stream delta probe returned {unedited}, expected only {ids[0]}")
 
 
 NOTIFICATIONS_DIR = REPO_ROOT / "crates" / "cfwdon-worker" / "src" / "notifications"
@@ -1000,6 +1033,7 @@ def main() -> int:
             assert_timeline_cursor_queries(conn)
             assert_remote_purge_slices(conn)
             assert_notification_queries(conn)
+            assert_stream_delta_probe(conn)
             assert_named_index_queries(conn)
     except RuntimeError as error:
         print(f"query plan check failed: {error}", file=sys.stderr)
