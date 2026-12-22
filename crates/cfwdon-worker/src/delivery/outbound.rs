@@ -1,8 +1,8 @@
 use super::{enqueue_targeted_outbox_activity, list_follower_delivery_targets};
 use crate::activitypub::{
-    activitypub_audiences_for_status, build_add_featured_activity, build_announce_activity,
-    build_remove_featured_activity, build_status_update_activity, build_undo_announce_activity,
-    build_update_person_activity, is_public_activitypub_visibility, local_username_from_actor_uri,
+    activitypub_audiences_for_status, build_add_featured_activity, build_remove_featured_activity,
+    build_status_update_activity, build_undo_announce_activity, build_update_person_activity,
+    is_public_activitypub_visibility, local_username_from_actor_uri,
 };
 use crate::domain_blocks::{
     filter_delivery_inboxes_for_domain_blocks, list_delivery_blocked_domains,
@@ -161,53 +161,29 @@ async fn follower_delivery_inboxes(db: &D1Database, account_id: &str) -> Result<
     ))
 }
 
-async fn merge_author_inbox(
+/// The inboxes an Announce or its Undo goes to: the followers' shared inboxes
+/// and the remote author's.
+pub(crate) async fn announce_delivery_inboxes(
     db: &D1Database,
     account_id: &str,
     author_actor_uri: Option<&str>,
-    mut inboxes: Vec<String>,
 ) -> Result<Vec<String>> {
-    let Some(author_actor_uri) = author_actor_uri else {
-        return Ok(inboxes);
-    };
-    let blocked_domains = list_delivery_blocked_domains(db, account_id).await?;
-    let Some(author_inbox) = load_remote_actor_delivery_inbox(db, author_actor_uri).await? else {
-        return Ok(inboxes);
-    };
-    if url_host_within_blocked_domains(&author_inbox, &blocked_domains) {
-        return Ok(inboxes);
-    }
-    if !inboxes.iter().any(|inbox| inbox == &author_inbox) {
+    let (mut inboxes, author_inbox) =
+        futures_util::try_join!(follower_delivery_inboxes(db, account_id), async {
+            let Some(author_actor_uri) = author_actor_uri else {
+                return Ok(None);
+            };
+            let blocked_domains = list_delivery_blocked_domains(db, account_id).await?;
+            Ok(load_remote_actor_delivery_inbox(db, author_actor_uri)
+                .await?
+                .filter(|inbox| !url_host_within_blocked_domains(inbox, &blocked_domains)))
+        },)?;
+    if let Some(author_inbox) = author_inbox
+        && !inboxes.contains(&author_inbox)
+    {
         inboxes.push(author_inbox);
     }
     Ok(inboxes)
-}
-
-/// Fan-out Announce to follower sharedInboxes and optionally the remote author.
-pub(crate) async fn enqueue_announce_activity(
-    db: &D1Database,
-    config: &AppConfig,
-    account: &LocalAccount,
-    status_id: &str,
-    object_uri: &str,
-    visibility: &str,
-    author_actor_uri: Option<&str>,
-) -> Result<Option<String>> {
-    let (activity_id, payload_json) =
-        build_announce_activity(config, account, object_uri, visibility)?;
-    let inboxes = merge_author_inbox(
-        db,
-        account.id(),
-        author_actor_uri,
-        follower_delivery_inboxes(db, account.id()).await?,
-    )
-    .await?;
-    if inboxes.is_empty() {
-        return Ok(Some(activity_id));
-    }
-    enqueue_targeted_outbox_activity(db, account.id(), Some(status_id), &payload_json, &inboxes)
-        .await?;
-    Ok(Some(activity_id))
 }
 
 pub(crate) async fn enqueue_undo_announce_activity(
@@ -229,13 +205,7 @@ pub(crate) async fn enqueue_undo_announce_activity(
         object_uri,
         visibility,
     )?;
-    let inboxes = merge_author_inbox(
-        db,
-        account.id(),
-        author_actor_uri,
-        follower_delivery_inboxes(db, account.id()).await?,
-    )
-    .await?;
+    let inboxes = announce_delivery_inboxes(db, account.id(), author_actor_uri).await?;
     if inboxes.is_empty() {
         return Ok(());
     }

@@ -1,11 +1,10 @@
 use super::{
-    build_local_action_status_response, build_remote_status_response, delete_reblog_by_target_uri,
-    delete_reblog_wrapper_status_by_target_uri, find_reblog_activity_by_target_uri,
-    local_status_target_uri, resolve_authenticated_status_action_context,
-    resolve_visible_action_status, upsert_reblog_local_status, upsert_reblog_remote_status,
-    upsert_reblog_wrapper_status,
+    ReblogTarget, build_local_action_status_response, build_remote_status_response,
+    delete_reblog_by_target_uri, delete_reblog_wrapper_status_by_target_uri,
+    find_reblog_activity_by_target_uri, local_status_target_uri, notify_local_reblog,
+    resolve_authenticated_status_action_context, resolve_visible_action_status, store_reblog,
 };
-use crate::delivery::{enqueue_announce_activity, enqueue_undo_announce_activity};
+use crate::delivery::enqueue_undo_announce_activity;
 use crate::response_cache::invalidate_status_api_cache;
 use crate::statuses::{AuthenticatedStatusActionContextResolution, ResolvedActionStatus};
 use cfwdon_domain::Visibility;
@@ -83,43 +82,23 @@ pub(crate) async fn reblog_status(req: &mut Request, ctx: RouteContext<()>) -> R
             ) else {
                 return reblog_not_permitted_response();
             };
-            let wrapper = upsert_reblog_wrapper_status(
+            let wrapper = store_reblog(
                 &action.auth.db,
                 &action.auth.config,
                 viewer,
-                &local_status_target_uri(&subject.status),
+                ReblogTarget::Local(&subject.status),
                 &visibility,
             )
             .await?;
-            let existing = find_reblog_activity_by_target_uri(
-                &action.auth.db,
-                viewer.id(),
-                &local_status_target_uri(&subject.status),
-            )
-            .await?;
-            let mut outbound_activity_id = existing.and_then(|row| row.ap_activity_id);
-            if outbound_activity_id.is_none() {
-                outbound_activity_id = enqueue_announce_activity(
-                    &action.auth.db,
-                    &action.auth.config,
-                    viewer,
-                    &wrapper.id,
-                    &local_status_target_uri(&subject.status),
-                    &visibility,
-                    None,
-                )
-                .await?;
-            }
-            upsert_reblog_local_status(
+            notify_local_reblog(
                 &action.auth.db,
                 &action.auth.config,
                 Some(&ctx.env),
                 viewer,
                 &subject.status,
                 &visibility,
-                outbound_activity_id.as_deref(),
             )
-            .await?;
+            .await;
             invalidate_status_api_cache(&ctx, &action.status_id).await;
             // The wrapper was just written by this request and has no media or reply.
             let wrapper_subject = super::AuthoredLocalStatus {
@@ -136,7 +115,7 @@ pub(crate) async fn reblog_status(req: &mut Request, ctx: RouteContext<()>) -> R
             .await?;
             Response::from_json(&response)
         }
-        Some(ResolvedActionStatus::Remote(status, actor)) => {
+        Some(ResolvedActionStatus::Remote(status, _)) => {
             let Some(visibility) = reblog_visibility(
                 status.visibility,
                 false,
@@ -145,39 +124,12 @@ pub(crate) async fn reblog_status(req: &mut Request, ctx: RouteContext<()>) -> R
             ) else {
                 return reblog_not_permitted_response();
             };
-            let existing = find_reblog_activity_by_target_uri(
-                &action.auth.db,
-                viewer.id(),
-                &status.object_uri,
-            )
-            .await?;
-            let mut outbound_activity_id = existing.and_then(|row| row.ap_activity_id);
-            let wrapper = upsert_reblog_wrapper_status(
+            let wrapper = store_reblog(
                 &action.auth.db,
                 &action.auth.config,
                 viewer,
-                &status.object_uri,
+                ReblogTarget::Remote(&status),
                 &visibility,
-            )
-            .await?;
-            if outbound_activity_id.is_none() {
-                outbound_activity_id = enqueue_announce_activity(
-                    &action.auth.db,
-                    &action.auth.config,
-                    viewer,
-                    &wrapper.id,
-                    &status.object_uri,
-                    &visibility,
-                    Some(actor.actor_uri.as_str()),
-                )
-                .await?;
-            }
-            upsert_reblog_remote_status(
-                &action.auth.db,
-                viewer.id(),
-                &status,
-                &visibility,
-                outbound_activity_id.as_deref(),
             )
             .await?;
             invalidate_status_api_cache(&ctx, &action.status_id).await;

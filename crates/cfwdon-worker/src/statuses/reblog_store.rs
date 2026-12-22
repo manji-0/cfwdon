@@ -1,13 +1,20 @@
-use super::{local_status_target_uri, notified_account_binding};
+use super::{
+    find_reblog_wrapper_status_by_target_uri, local_status_target_uri, new_reblog_wrapper,
+    notified_account_binding, reblog_wrapper_insert_statement, reblog_wrapper_update_statement,
+    require_status_by_id,
+};
+use crate::activitypub::build_announce_activity;
 use crate::db_utils::d1_results;
+use crate::delivery::{announce_delivery_inboxes, targeted_outbox_statements};
 use crate::notifications::publish_local_status_interaction_notification_soft;
 use crate::push::send_push_notification;
-use crate::tracked_d1::D1Database;
+use crate::time_html::now_iso_string;
+use crate::tracked_d1::{D1Database, D1PreparedStatement};
 use cfwdon_core::AppConfig;
 use cfwdon_domain::{LocalAccount, LocalStatus, RemoteStatus};
 use serde::Deserialize;
 use worker::d1::D1Type;
-use worker::{Env, Result};
+use worker::{Env, Error, Result};
 #[derive(Debug, Deserialize)]
 pub(crate) struct ReblogActivityRow {
     pub(crate) ap_activity_id: Option<String>,
@@ -24,31 +31,106 @@ struct InteractionActorUriRow {
     remote_actor_uri: String,
 }
 
-pub(crate) async fn upsert_reblog_local_status(
+/// The status a boost points at.
+#[derive(Clone, Copy)]
+pub(crate) enum ReblogTarget<'a> {
+    Local(&'a LocalStatus),
+    Remote(&'a RemoteStatus),
+}
+
+impl ReblogTarget<'_> {
+    fn uri(self) -> String {
+        match self {
+            Self::Local(status) => local_status_target_uri(status),
+            Self::Remote(status) => status.object_uri.clone(),
+        }
+    }
+
+    fn remote_author_uri(&self) -> Option<&str> {
+        match self {
+            Self::Local(_) => None,
+            Self::Remote(status) => Some(&status.actor_uri),
+        }
+    }
+}
+
+/// Stores `booster`'s boost of `target` and queues its Announce, or updates the
+/// boost they already have. The wrapper status, the deliveries and the
+/// `reblogs` row are written together: one round trip, all or none.
+pub(crate) async fn store_reblog(
     db: &D1Database,
     config: &AppConfig,
-    env: Option<&Env>,
-    actor: &LocalAccount,
-    status: &LocalStatus,
+    booster: &LocalAccount,
+    target: ReblogTarget<'_>,
     visibility: &str,
-    ap_activity_id: Option<&str>,
-) -> Result<()> {
-    let account_id = actor.id();
-    let target_uri = local_status_target_uri(status);
-    let bindings = [
-        D1Type::Text(account_id),
-        D1Type::Text(status.id.as_str()),
-        D1Type::Text(target_uri.as_str()),
-        D1Type::Text(visibility),
-        match ap_activity_id {
-            Some(value) => D1Type::Text(value),
-            None => D1Type::Null,
-        },
-        notified_account_binding(status, account_id),
-    ];
+) -> Result<LocalStatus> {
+    let target_uri = target.uri();
+    let (existing_wrapper, existing_reblog, inboxes) = futures_util::try_join!(
+        find_reblog_wrapper_status_by_target_uri(db, booster.id(), &target_uri),
+        find_reblog_activity_by_target_uri(db, booster.id(), &target_uri),
+        announce_delivery_inboxes(db, booster.id(), target.remote_author_uri()),
+    )?;
 
-    db.prepare(
-        "INSERT INTO reblogs (
+    let (wrapper_id, wrapper_statement, new_wrapper) = match existing_wrapper {
+        Some(existing) => {
+            let update =
+                reblog_wrapper_update_statement(db, &existing.id, visibility, &now_iso_string()?)?;
+            (existing.id, update, None)
+        }
+        None => {
+            let new = new_reblog_wrapper(config, booster, &target_uri, visibility)?;
+            let insert = reblog_wrapper_insert_statement(db, &new)?;
+            let status = LocalStatus::try_from_record(new.to_record())
+                .map_err(|error| Error::RustError(error.to_string()))?;
+            (new.status_id, insert, Some(status))
+        }
+    };
+
+    let mut statements = vec![wrapper_statement];
+    let activity_id = match existing_reblog.and_then(|row| row.ap_activity_id) {
+        Some(activity_id) => activity_id,
+        None => {
+            let (activity_id, payload_json) =
+                build_announce_activity(config, booster, &target_uri, visibility)?;
+            // The deliveries refer to the wrapper, which this batch stores first.
+            statements.extend(targeted_outbox_statements(
+                db,
+                booster.id(),
+                Some(&wrapper_id),
+                &payload_json,
+                &inboxes,
+            )?);
+            activity_id
+        }
+    };
+    statements.push(reblog_upsert_statement(
+        db,
+        booster.id(),
+        target,
+        &target_uri,
+        visibility,
+        &activity_id,
+    )?);
+    db.batch(statements).await?;
+
+    match new_wrapper {
+        Some(wrapper) => Ok(wrapper),
+        None => require_status_by_id(db, &wrapper_id).await,
+    }
+}
+
+fn reblog_upsert_statement(
+    db: &D1Database,
+    account_id: &str,
+    target: ReblogTarget<'_>,
+    target_uri: &str,
+    visibility: &str,
+    ap_activity_id: &str,
+) -> Result<D1PreparedStatement> {
+    match target {
+        ReblogTarget::Local(status) => db
+            .prepare(
+                "INSERT INTO reblogs (
             account_id,
             status_id,
             remote_status_id,
@@ -76,11 +158,64 @@ pub(crate) async fn upsert_reblog_local_status(
             ap_activity_id = COALESCE(excluded.ap_activity_id, reblogs.ap_activity_id),
             notified_account_id = excluded.notified_account_id,
             updated_at = CURRENT_TIMESTAMP",
-    )
-    .bind_refs(bindings.iter())?
-    .run()
-    .await?;
+            )
+            .bind_refs(&[
+                D1Type::Text(account_id),
+                D1Type::Text(status.id.as_str()),
+                D1Type::Text(target_uri),
+                D1Type::Text(visibility),
+                D1Type::Text(ap_activity_id),
+                notified_account_binding(status, account_id),
+            ]),
+        ReblogTarget::Remote(status) => db
+            .prepare(
+                "INSERT INTO reblogs (
+            account_id,
+            status_id,
+            remote_status_id,
+            target_uri,
+            visibility,
+            ap_activity_id,
+            created_at,
+            updated_at
+        ) VALUES (
+            ?1,
+            NULL,
+            ?2,
+            ?3,
+            ?4,
+            ?5,
+            CURRENT_TIMESTAMP,
+            CURRENT_TIMESTAMP
+        )
+        ON CONFLICT(account_id, target_uri) DO UPDATE SET
+            status_id = NULL,
+            remote_status_id = excluded.remote_status_id,
+            visibility = excluded.visibility,
+            ap_activity_id = excluded.ap_activity_id,
+            notified_account_id = NULL,
+            updated_at = CURRENT_TIMESTAMP",
+            )
+            .bind_refs(&[
+                D1Type::Text(account_id),
+                D1Type::Text(status.id.as_str()),
+                D1Type::Text(target_uri),
+                D1Type::Text(visibility),
+                D1Type::Text(ap_activity_id),
+            ]),
+    }
+}
 
+/// Tells the author of `status` about the boost.
+pub(crate) async fn notify_local_reblog(
+    db: &D1Database,
+    config: &AppConfig,
+    env: Option<&Env>,
+    actor: &LocalAccount,
+    status: &LocalStatus,
+    visibility: &str,
+) {
+    let account_id = actor.id();
     // Boosting your own status notifies nobody, as in Mastodon.
     if status.account_id != account_id {
         let _ = send_push_notification(
@@ -107,61 +242,6 @@ pub(crate) async fn upsert_reblog_local_status(
         status,
     )
     .await;
-
-    Ok(())
-}
-
-pub(crate) async fn upsert_reblog_remote_status(
-    db: &D1Database,
-    account_id: &str,
-    status: &RemoteStatus,
-    visibility: &str,
-    ap_activity_id: Option<&str>,
-) -> Result<()> {
-    let bindings = [
-        D1Type::Text(account_id),
-        D1Type::Text(status.id.as_str()),
-        D1Type::Text(status.object_uri.as_str()),
-        D1Type::Text(visibility),
-        match ap_activity_id {
-            Some(value) => D1Type::Text(value),
-            None => D1Type::Null,
-        },
-    ];
-
-    db.prepare(
-        "INSERT INTO reblogs (
-            account_id,
-            status_id,
-            remote_status_id,
-            target_uri,
-            visibility,
-            ap_activity_id,
-            created_at,
-            updated_at
-        ) VALUES (
-            ?1,
-            NULL,
-            ?2,
-            ?3,
-            ?4,
-            ?5,
-            CURRENT_TIMESTAMP,
-            CURRENT_TIMESTAMP
-        )
-        ON CONFLICT(account_id, target_uri) DO UPDATE SET
-            status_id = NULL,
-            remote_status_id = excluded.remote_status_id,
-            visibility = excluded.visibility,
-            ap_activity_id = excluded.ap_activity_id,
-            notified_account_id = NULL,
-            updated_at = CURRENT_TIMESTAMP",
-    )
-    .bind_refs(bindings.iter())?
-    .run()
-    .await?;
-
-    Ok(())
 }
 
 pub(crate) async fn delete_reblog_by_target_uri(

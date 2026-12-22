@@ -375,6 +375,24 @@ pub(crate) async fn enqueue_targeted_outbox_activity(
     payload_json: &str,
     target_inboxes: &[String],
 ) -> Result<()> {
+    let statements =
+        targeted_outbox_statements(db, account_id, status_id, payload_json, target_inboxes)?;
+    // One round trip for every inbox instead of one per follower inbox.
+    if !statements.is_empty() {
+        db.batch(statements).await?;
+    }
+    Ok(())
+}
+
+/// One queued delivery of `payload_json` per distinct inbox. The rows refer to
+/// `status_id`, so a batch that also stores that status puts it first.
+pub(crate) fn targeted_outbox_statements(
+    db: &D1Database,
+    account_id: &str,
+    status_id: Option<&str>,
+    payload_json: &str,
+    target_inboxes: &[String],
+) -> Result<Vec<D1PreparedStatement>> {
     let descriptor = describe_outbound_activity(payload_json)?;
     let mut seen = HashSet::new();
     let mut statements = Vec::new();
@@ -431,10 +449,5 @@ pub(crate) async fn enqueue_targeted_outbox_activity(
             .bind_refs(bindings.iter())?,
         );
     }
-
-    // One round trip for every inbox instead of one per follower inbox.
-    if !statements.is_empty() {
-        db.batch(statements).await?;
-    }
-    Ok(())
+    Ok(statements)
 }

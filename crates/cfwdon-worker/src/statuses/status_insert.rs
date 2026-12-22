@@ -1,6 +1,6 @@
 use super::{
     build_status_card_value, find_local_status_by_object_uri, replace_local_status_mentions,
-    require_status_by_id, status_from_record,
+    status_from_record,
 };
 use crate::background_jobs::{JOB_CARD_UNFURL, card_unfurl_payload, soft_enqueue_background_job};
 use crate::delivery::{
@@ -235,48 +235,35 @@ fn local_status_insert_bindings(intent: &StoredLocalStatusIntent) -> [D1Type<'_>
     ]
 }
 
-pub(crate) async fn upsert_reblog_wrapper_status(
-    db: &D1Database,
+/// A new boost of `target_uri` by `account`, not stored yet.
+pub(crate) fn new_reblog_wrapper(
     config: &AppConfig,
     account: &LocalAccount,
     target_uri: &str,
     visibility: &str,
-) -> Result<LocalStatus> {
-    if let Some(existing) =
-        find_reblog_wrapper_status_by_target_uri(db, account.id(), target_uri).await?
-    {
-        let updated_at = now_iso_string()?;
-        update_reblog_wrapper_status_row(db, &existing.id, visibility, &updated_at).await?;
-        return require_status_by_id(db, &existing.id).await;
-    }
-
+) -> Result<StoredLocalReblogIntent> {
     let status_id = generate_entity_id(16)?;
-    let created_at = now_iso_string()?;
-    let stored = StoredLocalReblogIntent::new(LocalReblogPersistenceFacts {
-        status_id: status_id.clone(),
+    let ap_id = format!(
+        "{}/statuses/{}",
+        actor_url(config, account.username()),
+        status_id
+    );
+    Ok(StoredLocalReblogIntent::new(LocalReblogPersistenceFacts {
+        status_id,
         account_id: account.id().to_owned(),
-        ap_id: format!(
-            "{}/statuses/{}",
-            actor_url(config, account.username()),
-            status_id
-        ),
+        ap_id,
         boost_of_uri: target_uri.to_owned(),
         visibility: Visibility::parse(visibility).unwrap_or(Visibility::Public),
-        created_at: created_at.clone(),
-    });
-
-    insert_local_reblog_intent(db, &stored).await?;
-
-    LocalStatus::try_from_record(stored.to_record())
-        .map_err(|error| worker::Error::RustError(error.to_string()))
+        created_at: now_iso_string()?,
+    }))
 }
 
-async fn update_reblog_wrapper_status_row(
+pub(crate) fn reblog_wrapper_update_statement(
     db: &D1Database,
     status_id: &str,
     visibility: &str,
     updated_at: &str,
-) -> Result<()> {
+) -> Result<D1PreparedStatement> {
     let bindings = reblog_wrapper_status_update_bindings(status_id, visibility, updated_at);
     db.prepare(
         "UPDATE statuses
@@ -284,16 +271,13 @@ async fn update_reblog_wrapper_status_row(
              updated_at = ?3
          WHERE id = ?1",
     )
-    .bind_refs(bindings.iter())?
-    .run()
-    .await?;
-    Ok(())
+    .bind_refs(bindings.iter())
 }
 
-async fn insert_local_reblog_intent(
+pub(crate) fn reblog_wrapper_insert_statement(
     db: &D1Database,
     intent: &StoredLocalReblogIntent,
-) -> Result<()> {
+) -> Result<D1PreparedStatement> {
     let bindings = local_reblog_insert_bindings(intent);
 
     db.prepare(
@@ -333,10 +317,7 @@ async fn insert_local_reblog_intent(
             ?16
         )",
     )
-    .bind_refs(bindings.iter())?
-    .run()
-    .await?;
-    Ok(())
+    .bind_refs(bindings.iter())
 }
 
 fn local_reblog_insert_bindings(intent: &StoredLocalReblogIntent) -> [D1Type<'_>; 16] {
