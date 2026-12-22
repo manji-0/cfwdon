@@ -326,27 +326,28 @@ const REMOTE_PURGE_CURSOR: &str = "purge_stale_public_remote_content";
 fn stale_public_remote_status_purge_sql() -> &'static str {
     // One equality per NOT EXISTS so SQLite can use boost_of_uri / quote_of_uri
     // / in_reply_to_uri indexes. A 6-way OR here table-scans remote_statuses
-    // once per candidate row. `(?2, ?3]` .. `(?4, ?5]` is the slice this run
-    // examines.
+    // once per candidate row. `(?1, ?2)` to `(?3, ?4)` is the slice this run
+    // examines; its last row is past retention, so all of it is. Starting from
+    // the actors nobody follows skips the followed ones' statuses unread.
     "DELETE FROM remote_statuses
      WHERE id IN (
         SELECT rs.id
-        FROM remote_statuses rs
-        WHERE rs.visibility = 'public'
-          AND rs.published_at < datetime(CURRENT_TIMESTAMP, ?1)
-          AND (rs.published_at, rs.id) > (?2, ?3)
-          AND (rs.published_at, rs.id) <= (?4, ?5)
-          AND NOT EXISTS (
+        FROM remote_actors ra
+        CROSS JOIN remote_statuses rs ON rs.actor_uri = ra.actor_uri
+        WHERE NOT EXISTS (
             SELECT 1
             FROM follows f
-            WHERE f.target_actor_uri = rs.actor_uri
+            WHERE f.target_actor_uri = ra.actor_uri
               AND f.state = 'accepted'
           )
           AND NOT EXISTS (
             SELECT 1
             FROM followers fl
-            WHERE fl.actor_uri = rs.actor_uri
+            WHERE fl.actor_uri = ra.actor_uri
           )
+          AND rs.visibility = 'public'
+          AND (rs.published_at, rs.id) > (?1, ?2)
+          AND (rs.published_at, rs.id) <= (?3, ?4)
           AND NOT EXISTS (
             SELECT 1
             FROM remote_statuses ref
@@ -457,7 +458,6 @@ pub(crate) async fn purge_stale_public_remote_content(db: &D1Database) -> Result
         statements.push(
             db.prepare(stale_public_remote_status_purge_sql())
                 .bind_refs(&[
-                    D1Type::Text(&cutoff_modifier),
                     D1Type::Text(&cursor.published_at),
                     D1Type::Text(&cursor.id),
                     D1Type::Text(&last.published_at),

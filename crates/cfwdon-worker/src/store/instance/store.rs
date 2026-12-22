@@ -27,14 +27,13 @@ pub(crate) struct InstanceSettingsRow {
 }
 
 #[derive(Debug, Deserialize)]
-pub(crate) struct ActiveMonthCountRow {
-    pub(crate) count: u64,
+struct CountRow {
+    count: u64,
 }
 
 #[derive(Debug, Deserialize)]
-struct WeekOffsetCountRow {
-    week_offset: i64,
-    count: u64,
+struct WeekCountsRow {
+    counts_json: String,
 }
 
 fn instance_settings_from_l1() -> Option<InstanceSettingsRow> {
@@ -126,48 +125,74 @@ pub(crate) async fn load_instance_summary(
     })
 }
 
-pub(crate) async fn load_active_month_users(db: &D1Database) -> Result<u64> {
-    let row = db
-        .prepare(
-            "SELECT COUNT(DISTINCT account_id) AS count
-             FROM statuses
-             WHERE created_at >= datetime('now', '-28 days')",
-        )
-        .first::<ActiveMonthCountRow>(None)
-        .await?;
+/// Local authors with a status in the last `days` days. One seek per author;
+/// `COUNT(DISTINCT account_id)` reads every status in the window.
+async fn load_active_users(db: &D1Database, days: u32) -> Result<u64> {
+    load_count(
+        db,
+        &format!(
+            "SELECT COUNT(*) AS count
+             FROM account_stats author
+             WHERE author.statuses_count > 0
+               AND EXISTS (
+                 SELECT 1
+                 FROM statuses s
+                 WHERE s.account_id = author.account_id
+                   AND s.created_at >= datetime('now', '-{days} days')
+               )"
+        ),
+    )
+    .await
+}
 
-    Ok(row.map(|value| value.count).unwrap_or(0))
+pub(crate) async fn load_active_month_users(db: &D1Database) -> Result<u64> {
+    load_active_users(db, 28).await
 }
 
 pub(crate) async fn load_active_halfyear_users(db: &D1Database) -> Result<u64> {
-    let row = db
-        .prepare(
-            "SELECT COUNT(DISTINCT account_id) AS count
-             FROM statuses
-             WHERE created_at >= datetime('now', '-180 days')",
-        )
-        .first::<ActiveMonthCountRow>(None)
-        .await?;
-
-    Ok(row.map(|value| value.count).unwrap_or(0))
+    load_active_users(db, 180).await
 }
 
+/// Kept by the triggers of migration 142: `COUNT(*)` reads every account.
 pub(crate) async fn load_total_local_accounts(db: &D1Database) -> Result<u64> {
-    let row = db
-        .prepare("SELECT COUNT(*) AS count FROM accounts")
-        .first::<ActiveMonthCountRow>(None)
-        .await?;
-
-    Ok(row.map(|value| value.count).unwrap_or(0))
+    load_count(
+        db,
+        "SELECT count FROM row_counts WHERE table_name = 'accounts'",
+    )
+    .await
 }
 
 pub(crate) async fn load_total_local_statuses(db: &D1Database) -> Result<u64> {
-    let row = db
-        .prepare("SELECT COUNT(*) AS count FROM statuses")
-        .first::<ActiveMonthCountRow>(None)
-        .await?;
+    load_count(
+        db,
+        "SELECT COALESCE(SUM(statuses_count), 0) AS count FROM account_stats",
+    )
+    .await
+}
 
+async fn load_count(db: &D1Database, sql: &str) -> Result<u64> {
+    let row = db.prepare(sql).first::<CountRow>(None).await?;
     Ok(row.map(|value| value.count).unwrap_or(0))
+}
+
+const ACTIVITY_WEEKS: u32 = 12;
+
+/// One row, one column per week. `GROUP BY` would read every row a second time
+/// from its sorter.
+fn rows_by_week_sql(table: &str) -> String {
+    let weeks = (0..ACTIVITY_WEEKS)
+        .map(|week| format!("COALESCE(SUM(week_offset = {week}), 0)"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "SELECT json_array({weeks}) AS counts_json
+         FROM (
+            SELECT CAST((strftime('%s', datetime(?1)) - strftime('%s', datetime(created_at))) / 604800 AS INTEGER) AS week_offset
+            FROM {table}
+            WHERE datetime(created_at) >= datetime(?2)
+              AND datetime(created_at) < datetime(?3)
+         )"
+    )
 }
 
 async fn count_rows_by_week_offset(
@@ -182,30 +207,16 @@ async fn count_rows_by_week_offset(
         D1Type::Text(range_start),
         D1Type::Text(range_end),
     ];
-    let rows = db
-        .prepare(format!(
-            "SELECT
-                CAST((strftime('%s', datetime(?1)) - strftime('%s', datetime(created_at))) / 604800 AS INTEGER) AS week_offset,
-                COUNT(*) AS count
-             FROM {table}
-             WHERE datetime(created_at) >= datetime(?2)
-               AND datetime(created_at) < datetime(?3)
-             GROUP BY week_offset
-             HAVING week_offset >= 0 AND week_offset < 12"
-        ))
+    let row = db
+        .prepare(rows_by_week_sql(table))
         .bind_refs(bindings.iter())?
-        .all()
-        .await
-        .and_then(|__d1| d1_results::<WeekOffsetCountRow>(&__d1))?;
-
-    Ok(rows
-        .into_iter()
-        .filter_map(|row| {
-            u32::try_from(row.week_offset)
-                .ok()
-                .map(|week_offset| (week_offset, row.count))
-        })
-        .collect())
+        .first::<WeekCountsRow>(None)
+        .await?;
+    let counts: Vec<u64> = match row {
+        Some(row) => serde_json::from_str(&row.counts_json)?,
+        None => Vec::new(),
+    };
+    Ok((0..).zip(counts).collect())
 }
 
 pub(crate) async fn count_local_statuses_by_week_offset(

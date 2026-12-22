@@ -1,8 +1,11 @@
 use super::batches::{StreamingPageContext, streaming_page_cursor, streaming_status_batch};
+use crate::home_timeline::{
+    HomeTimelineCandidateSource, list_home_timeline_candidate_ids_for_source,
+};
 use crate::identity::actor_url;
 use crate::statuses::{
-    list_local_home_timeline_statuses, list_local_public_statuses_by_tag,
-    list_remote_home_timeline_statuses, list_remote_public_statuses_by_tag,
+    find_remote_statuses_with_actors_by_ids, list_local_home_timeline_statuses,
+    list_local_public_statuses_by_tag, list_remote_public_statuses_by_tag,
 };
 use crate::streaming_types::StreamingBatch;
 use crate::tag_actions::list_followed_tag_names;
@@ -22,7 +25,22 @@ async fn load_streaming_home_items(
 ) -> Result<Vec<StatusRenderItem>> {
     let (local_statuses, remote_statuses, followed_tags) = futures_util::try_join!(
         list_local_home_timeline_statuses(db, viewer_id, cursor, query_limit),
-        list_remote_home_timeline_statuses(db, viewer_id, cursor, query_limit),
+        async {
+            let rows = list_home_timeline_candidate_ids_for_source(
+                db,
+                viewer_id,
+                cursor,
+                query_limit,
+                HomeTimelineCandidateSource::Remote,
+                false,
+            )
+            .await?;
+            let ids = rows
+                .into_iter()
+                .map(|row| row.status_id)
+                .collect::<Vec<_>>();
+            find_remote_statuses_with_actors_by_ids(db, &ids).await
+        },
         list_followed_tag_names(db, viewer_id),
     )?;
     let by_followed_tag =

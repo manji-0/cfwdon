@@ -35,6 +35,11 @@ pub(crate) struct BackgroundJobReclaimReport {
     pub failed: u32,
 }
 
+// `idx_background_jobs_live` leaves completed jobs out, so they cost no index
+// writes. SQLite uses a partial index only when the query repeats its condition:
+// keep `status IN ('pending', 'running', 'failed')` in every lookup here, next to
+// the narrower status it needs.
+
 /// Soft-enqueue: if a pending job for the same type+payload already exists,
 /// skip insertion to avoid duplicate work. One statement checks and inserts.
 pub(crate) async fn soft_enqueue_background_job(
@@ -61,6 +66,7 @@ pub(crate) async fn soft_enqueue_background_job(
              FROM background_jobs
              WHERE job_type = ?2
                AND payload_json = ?3
+               AND status IN ('pending', 'running', 'failed')
                AND status IN ('pending', 'running')
          )",
     )
@@ -107,7 +113,8 @@ pub(crate) async fn reclaim_stale_background_jobs(
              WHERE id IN (
                SELECT id
                FROM background_jobs
-               WHERE status = 'running'
+               WHERE status IN ('pending', 'running', 'failed')
+                 AND status = 'running'
                  AND datetime(replace(replace(updated_at, 'T', ' '), 'Z', ''))
                      <= datetime(CURRENT_TIMESTAMP, ?3)
                  AND attempts + 1 >= ?4
@@ -146,7 +153,8 @@ pub(crate) async fn reclaim_stale_background_jobs(
              WHERE id IN (
                SELECT id
                FROM background_jobs
-               WHERE status = 'running'
+               WHERE status IN ('pending', 'running', 'failed')
+                 AND status = 'running'
                  AND datetime(replace(replace(updated_at, 'T', ' '), 'Z', ''))
                      <= datetime(CURRENT_TIMESTAMP, ?3)
                  AND attempts + 1 < ?4
@@ -183,7 +191,8 @@ pub(crate) async fn process_due_background_jobs(
              WHERE id IN (
                  SELECT id
                  FROM background_jobs
-                 WHERE status = 'pending'
+                 WHERE status IN ('pending', 'running', 'failed')
+                   AND status = 'pending'
                    AND next_run_at <= ?1
                  ORDER BY next_run_at ASC
                  LIMIT ?2
@@ -325,6 +334,7 @@ async fn run_pending_background_job_now(
                  FROM background_jobs
                  WHERE job_type = ?1
                    AND payload_json = ?2
+                   AND status IN ('pending', 'running', 'failed')
                    AND status = 'pending'
                    AND next_run_at <= ?3
                  ORDER BY next_run_at ASC

@@ -96,45 +96,6 @@ fn remote_public_timeline_statuses_sql<'a>(
     (sql, bindings)
 }
 
-pub(crate) async fn list_remote_home_timeline_statuses(
-    db: &D1Database,
-    viewer_account_id: &str,
-    cursor: &ResolvedTimelineCursor,
-    limit: u32,
-) -> Result<Vec<(RemoteStatus, RemoteActorRow)>> {
-    let (sql, bindings) = remote_home_timeline_statuses_sql(viewer_account_id, cursor, limit);
-    query_remote_statuses_with_actor(db, &sql, &bindings).await
-}
-
-fn remote_home_timeline_statuses_sql<'a>(
-    viewer_account_id: &'a str,
-    cursor: &'a ResolvedTimelineCursor,
-    limit: u32,
-) -> (String, Vec<D1Type<'a>>) {
-    let dir = cursor.order_direction();
-    let mut bindings = vec![D1Type::Text(viewer_account_id)];
-    let slots = append_resolved_timeline_cursor_bindings(&mut bindings, cursor);
-    bindings.push(D1Type::Integer(limit as i32));
-    let limit_slot = bindings.len();
-    let cursor_predicates =
-        seekable_resolved_timeline_cursor_predicates("rs.published_at", "rs.id", &slots);
-    let sql = format!(
-        "SELECT
-            {REMOTE_STATUS_WITH_ACTOR_SELECT}
-         FROM remote_statuses rs
-         JOIN remote_actors ra ON ra.actor_uri = rs.actor_uri
-         LEFT JOIN remote_status_counts rsc ON rsc.remote_status_id = rs.id
-         JOIN follows f
-           ON f.target_actor_uri = rs.actor_uri
-          AND f.follower_account_id = ?1
-          AND f.state = 'accepted'
-         WHERE rs.visibility IN ('public', 'unlisted', 'private'){cursor_predicates}
-         ORDER BY rs.published_at {dir}, rs.id {dir}
-         LIMIT ?{limit_slot}"
-    );
-    (sql, bindings)
-}
-
 pub(crate) async fn find_remote_statuses_with_actors_by_ids(
     db: &D1Database,
     status_ids: &[String],
@@ -900,27 +861,6 @@ mod tests {
         assert!(sql.contains("LIMIT ?3"));
         assert!(!sql.contains("IS NULL"));
         assert_eq!(bindings.len(), 3);
-    }
-
-    #[test]
-    fn remote_home_timeline_statuses_sql_uses_viewer_and_seekable_cursor_slots() {
-        let cursor = ResolvedTimelineCursor {
-            forward: false,
-            max_timestamp: Some("2026-01-02T00:00:00Z".to_owned()),
-            max_id: Some("status-max".to_owned()),
-            min_timestamp: Some("2026-01-01T00:00:00Z".to_owned()),
-            min_id: Some("status-min".to_owned()),
-        };
-        let (sql, bindings) = remote_home_timeline_statuses_sql("viewer", &cursor, 20);
-
-        assert!(sql.contains("f.follower_account_id = ?1"));
-        assert!(sql.contains("f.state = 'accepted'"));
-        assert!(sql.contains("WHERE rs.visibility IN ('public', 'unlisted', 'private')"));
-        assert!(sql.contains("rs.published_at <= ?2"));
-        assert!(sql.contains("rs.published_at >= ?4"));
-        assert!(sql.contains("LIMIT ?6"));
-        assert!(!sql.contains("IS NULL"));
-        assert_eq!(bindings.len(), 6);
     }
 
     #[test]

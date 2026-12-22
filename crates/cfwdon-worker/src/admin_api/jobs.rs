@@ -55,7 +55,18 @@ pub(crate) async fn admin_background_jobs_response(
         .map(str::trim)
         .filter(|value| !value.is_empty());
 
-    let (sql, bindings) = if let Some(status) = status_filter {
+    let (sql, bindings) = if let Some(status @ ("pending" | "running" | "failed")) = status_filter {
+        // Repeats the condition of `idx_background_jobs_live`.
+        (
+            "SELECT id, job_type, status, attempts, next_run_at, last_error, created_at, updated_at, payload_json
+             FROM background_jobs
+             WHERE status IN ('pending', 'running', 'failed')
+               AND status = ?1
+             ORDER BY updated_at DESC
+             LIMIT 100",
+            vec![D1Type::Text(status)],
+        )
+    } else if let Some(status) = status_filter {
         (
             "SELECT id, job_type, status, attempts, next_run_at, last_error, created_at, updated_at, payload_json
              FROM background_jobs

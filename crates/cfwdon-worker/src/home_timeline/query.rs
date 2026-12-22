@@ -8,10 +8,11 @@
 //! slower. Emitting the bound only when it exists lets the index seek straight to
 //! it.
 //!
-//! The remote follow branch is the exception to a single ordered range. A join of
-//! every followed actor ordered by `published_at` reads each actor's whole history
-//! before `LIMIT`. That branch instead takes `limit` rows per actor, in index
-//! order, and the branch `ORDER BY` merges those slices.
+//! Followed remote actors are the exception to a single ordered range. A join of
+//! every actor ordered by time reads each one's whole history before `LIMIT`.
+//! That branch walks instead: one seek for each actor's first row, then one seek
+//! per row taken. `scripts/query_search` compares the options; for local authors
+//! the join reads fewer rows.
 use crate::timelines::{
     ResolvedTimelineCursor, ResolvedTimelineCursorSlots, append_resolved_timeline_cursor_bindings,
     seekable_resolved_timeline_cursor_predicates,
@@ -19,27 +20,35 @@ use crate::timelines::{
 use worker::d1::D1Type;
 
 /// One `UNION` arm of a candidate query.
-struct CandidateBranch {
-    source: &'static str,
-    /// `FROM` and the branch's own `WHERE` conditions, cursor bounds excluded.
-    /// Unused when `per_actor_limit` is set.
-    from_and_where: &'static str,
-    timestamp_column: &'static str,
-    id_column: &'static str,
-    /// Cap each followed actor, then let this branch merge those slices.
-    per_actor_limit: bool,
+enum CandidateBranch {
+    /// A single ordered range.
+    Range {
+        source: &'static str,
+        /// `FROM` and the branch's own `WHERE` conditions, cursor bounds excluded.
+        from_and_where: &'static str,
+        timestamp_column: &'static str,
+        id_column: &'static str,
+    },
+    /// The statuses of every followed author, merged newest first.
+    FollowedWalk {
+        source: &'static str,
+        table: &'static str,
+        author_column: &'static str,
+        /// The `follows` column that names the author.
+        target_column: &'static str,
+        timestamp_column: &'static str,
+    },
 }
 
-const LOCAL_OWN_STATUSES: CandidateBranch = CandidateBranch {
+const LOCAL_OWN_STATUSES: CandidateBranch = CandidateBranch::Range {
     source: "local",
     from_and_where: "FROM statuses s
                     WHERE s.account_id = ?1",
     timestamp_column: "s.created_at",
     id_column: "s.id",
-    per_actor_limit: false,
 };
 
-const LOCAL_FOLLOWED_ACCOUNTS: CandidateBranch = CandidateBranch {
+const LOCAL_FOLLOWED_ACCOUNTS: CandidateBranch = CandidateBranch::Range {
     source: "local",
     from_and_where: "FROM follows f
                     JOIN statuses s
@@ -49,10 +58,9 @@ const LOCAL_FOLLOWED_ACCOUNTS: CandidateBranch = CandidateBranch {
                       AND s.visibility IN ('public', 'unlisted', 'private')",
     timestamp_column: "s.created_at",
     id_column: "s.id",
-    per_actor_limit: false,
 };
 
-const LOCAL_FOLLOWED_TAGS: CandidateBranch = CandidateBranch {
+const LOCAL_FOLLOWED_TAGS: CandidateBranch = CandidateBranch::Range {
     source: "local",
     from_and_where: "FROM followed_tags ft
                     JOIN status_hashtags h
@@ -63,18 +71,17 @@ const LOCAL_FOLLOWED_TAGS: CandidateBranch = CandidateBranch {
                       AND s.visibility = 'public'",
     timestamp_column: "s.created_at",
     id_column: "s.id",
-    per_actor_limit: false,
 };
 
-const REMOTE_FOLLOWED_ACCOUNTS: CandidateBranch = CandidateBranch {
+const REMOTE_FOLLOWED_ACCOUNTS: CandidateBranch = CandidateBranch::FollowedWalk {
     source: "remote",
-    from_and_where: "",
-    timestamp_column: "rs.published_at",
-    id_column: "rs.id",
-    per_actor_limit: true,
+    table: "remote_statuses",
+    author_column: "actor_uri",
+    target_column: "target_actor_uri",
+    timestamp_column: "published_at",
 };
 
-const REMOTE_FOLLOWED_TAGS: CandidateBranch = CandidateBranch {
+const REMOTE_FOLLOWED_TAGS: CandidateBranch = CandidateBranch::Range {
     source: "remote",
     from_and_where: "FROM followed_tags ft
                     JOIN remote_status_hashtags h
@@ -85,7 +92,6 @@ const REMOTE_FOLLOWED_TAGS: CandidateBranch = CandidateBranch {
                       AND rs.visibility = 'public'",
     timestamp_column: "rs.published_at",
     id_column: "rs.id",
-    per_actor_limit: false,
 };
 
 /// Which statuses a candidate query draws from.
@@ -137,12 +143,19 @@ pub(crate) fn home_timeline_candidate_query<'a>(
     bindings.push(D1Type::Integer(limit as i32));
     let limit_slot = bindings.len();
 
+    // Only a followed tag can repeat a status of another branch. Without tags
+    // the branches are disjoint, and `UNION ALL` skips the deduplicating sort.
+    let union = if include_followed_tags {
+        "UNION"
+    } else {
+        "UNION ALL"
+    };
     let branches = source
         .branches(include_followed_tags)
         .iter()
         .map(|branch| branch_sql(branch, &slots, limit_slot, dir))
         .collect::<Vec<_>>()
-        .join("\n\n                UNION\n\n                ");
+        .join(&format!("\n\n                {union}\n\n                "));
 
     let sql = format!(
         "SELECT source, status_id, timestamp
@@ -162,16 +175,17 @@ fn branch_sql(
     limit_slot: usize,
     dir: &str,
 ) -> String {
-    if branch.per_actor_limit {
-        return per_actor_branch_sql(branch, slots, limit_slot, dir);
-    }
-    let CandidateBranch {
-        source,
-        from_and_where,
-        timestamp_column,
-        id_column,
-        ..
-    } = branch;
+    let (source, from_and_where, timestamp_column, id_column) = match branch {
+        CandidateBranch::Range {
+            source,
+            from_and_where,
+            timestamp_column,
+            id_column,
+        } => (source, from_and_where, timestamp_column, id_column),
+        CandidateBranch::FollowedWalk { .. } => {
+            return followed_walk_sql(branch, slots, limit_slot, dir);
+        }
+    };
     let cursor_predicates =
         seekable_resolved_timeline_cursor_predicates(timestamp_column, id_column, slots);
 
@@ -186,46 +200,96 @@ fn branch_sql(
     )
 }
 
-/// Newest `limit` rows of one followed actor, then the branch merges them.
+/// Merges the followed authors' statuses with a recursive query whose queue
+/// SQLite keeps in page order: it starts with each author's first row, and
+/// taking a row queues that author's next one. It stops at `LIMIT`, after one
+/// seek per author and one per row, whatever the length of their histories.
 ///
-/// Cursor bounds sit inside the per-actor scan. Applying them only after the
-/// per-actor `LIMIT` would drop a deep page down to whatever of those newest
-/// rows still passed the cursor. `idx_remote_statuses_actor_published` covers
-/// `(actor_uri, published_at, id)`, so this `ORDER BY` walks the index instead
-/// of sorting each actor's history.
-fn per_actor_branch_sql(
+/// Every seek needs `(author, timestamp, id)` as an index. A step repeats only
+/// the cursor bound it walks towards. The row it leaves is already past the
+/// other one, and naming both would let SQLite seek by the wrong one.
+fn followed_walk_sql(
     branch: &CandidateBranch,
     slots: &CursorSlots,
     limit_slot: usize,
     dir: &str,
 ) -> String {
-    let CandidateBranch {
+    let CandidateBranch::FollowedWalk {
         source,
+        table,
+        author_column,
+        target_column,
         timestamp_column,
-        id_column,
-        ..
-    } = branch;
-    let cursor_predicates =
-        seekable_resolved_timeline_cursor_predicates("rs_actor.published_at", "rs_actor.id", slots);
+    } = branch
+    else {
+        unreachable!("only followed branches walk");
+    };
+    let bounds = |slots: &CursorSlots| {
+        seekable_resolved_timeline_cursor_predicates(
+            &format!("next.{timestamp_column}"),
+            "next.id",
+            slots,
+        )
+    };
+    let next_row = |author: &str, bounds: &str| {
+        format!(
+            "(
+                            SELECT next.rowid
+                            FROM {table} next
+                            WHERE next.{author_column} = {author}
+                              AND next.visibility IN ('public', 'unlisted', 'private'){bounds}
+                            ORDER BY next.{timestamp_column} {dir}, next.id {dir}
+                            LIMIT 1
+                        )"
+        )
+    };
+    let (past, ahead) = if dir == "ASC" {
+        (
+            ">",
+            CursorSlots {
+                min_timestamp: None,
+                min_id: None,
+                ..*slots
+            },
+        )
+    } else {
+        (
+            "<",
+            CursorSlots {
+                max_timestamp: None,
+                max_id: None,
+                ..*slots
+            },
+        )
+    };
+    let first = next_row(&format!("f.{target_column}"), &bounds(slots));
+    let following = next_row(
+        "walk.author",
+        &format!(
+            "
+               AND (next.{timestamp_column}, next.id) {past} (walk.timestamp, walk.status_id){}",
+            bounds(&ahead)
+        ),
+    );
 
     format!(
         "SELECT source, status_id, timestamp
                 FROM (
-                    SELECT '{source}' AS source, {id_column} AS status_id, {timestamp_column} AS timestamp
-                    FROM follows f
-                    JOIN remote_statuses rs
-                      ON rs.id IN (
-                        SELECT rs_actor.id
-                        FROM remote_statuses rs_actor
-                        WHERE rs_actor.actor_uri = f.target_actor_uri
-                          AND rs_actor.visibility IN ('public', 'unlisted', 'private'){cursor_predicates}
-                        ORDER BY rs_actor.published_at {dir}, rs_actor.id {dir}
+                    WITH RECURSIVE walk(timestamp, status_id, author) AS (
+                        SELECT entry.{timestamp_column}, entry.id, entry.{author_column}
+                        FROM follows f
+                        CROSS JOIN {table} entry ON entry.rowid = {first}
+                        WHERE f.follower_account_id = ?1
+                          AND f.state = 'accepted'
+                        UNION ALL
+                        SELECT entry.{timestamp_column}, entry.id, entry.{author_column}
+                        FROM walk
+                        CROSS JOIN {table} entry ON entry.rowid = {following}
+                        ORDER BY 1 {dir}, 2 {dir}
                         LIMIT ?{limit_slot}
-                      )
-                    WHERE f.follower_account_id = ?1
-                      AND f.state = 'accepted'
-                    ORDER BY {timestamp_column} {dir}, {id_column} {dir}
-                    LIMIT ?{limit_slot}
+                    )
+                    SELECT '{source}' AS source, status_id, timestamp
+                    FROM walk
                 )"
     )
 }
@@ -252,6 +316,16 @@ mod tests {
             max_id: Some("status-max".to_owned()),
             min_timestamp: None,
             min_id: None,
+        }
+    }
+
+    fn both_cursor() -> ResolvedTimelineCursor {
+        ResolvedTimelineCursor {
+            forward: false,
+            max_timestamp: Some("2026-01-02T00:00:00Z".to_owned()),
+            max_id: Some("status-max".to_owned()),
+            min_timestamp: Some("2026-01-01T00:00:00Z".to_owned()),
+            min_id: Some("status-min".to_owned()),
         }
     }
 
@@ -322,12 +396,12 @@ mod tests {
         assert_eq!(query.bindings.len(), 6);
         // Bounds constrain each actor's slice. The merge orders `rs`, but it
         // does not apply the cursor a second time.
-        assert!(query.sql.contains("rs_actor.published_at <= ?2"));
-        assert!(query.sql.contains("rs_actor.published_at >= ?4"));
+        assert!(query.sql.contains("next.published_at <= ?2"));
+        assert!(query.sql.contains("next.published_at >= ?4"));
         assert!(
             query
                 .sql
-                .contains("(rs_actor.published_at > ?4 OR rs_actor.id > ?5)")
+                .contains("(next.published_at > ?4 OR next.id > ?5)")
         );
         assert!(!query.sql.contains("rs.published_at <= ?2"));
         assert!(query.sql.contains("LIMIT ?6"));
@@ -383,8 +457,10 @@ mod tests {
 
         assert!(!without.sql.contains("followed_tags"));
         assert!(with.sql.contains("followed_tags"));
-        assert_eq!(without.sql.matches("UNION").count(), 1);
-        assert_eq!(with.sql.matches("UNION").count(), 2);
+        // A tag can repeat a followed author's status, so its query deduplicates.
+        assert_eq!(without.sql.matches("UNION ALL").count(), 1);
+        assert_eq!(with.sql.matches("UNION\n").count(), 2);
+        assert!(!with.sql.contains("UNION ALL"));
     }
 
     #[test]
@@ -403,74 +479,47 @@ mod tests {
     }
 
     #[test]
-    fn remote_followed_branch_limits_each_actor_before_the_merge() {
-        let cursor = empty_cursor();
-        let query = home_timeline_candidate_query(
+    fn followed_actors_are_walked_one_row_at_a_time() {
+        let sql = home_timeline_candidate_query(
             "viewer",
-            &cursor,
+            &empty_cursor(),
             20,
             HomeTimelineCandidateSource::Remote,
             false,
-        );
-
-        let actor_order = query
-            .sql
-            .find("ORDER BY rs_actor.published_at DESC, rs_actor.id DESC")
-            .expect("per-actor order");
-        let actor_limit = query.sql[actor_order..]
-            .find("LIMIT ?2")
-            .expect("per-actor limit");
-        let merge_order = query
-            .sql
-            .find("ORDER BY rs.published_at DESC, rs.id DESC")
-            .expect("branch merge");
-        assert!(actor_order < merge_order);
-        assert!(actor_order + actor_limit < merge_order);
-        assert!(
-            query
-                .sql
-                .contains("rs_actor.actor_uri = f.target_actor_uri")
-        );
-        assert!(
-            query
-                .sql
-                .contains("rs_actor.visibility IN ('public', 'unlisted', 'private')")
-        );
-        assert!(query.sql.contains("f.state = 'accepted'"));
-        // Per-actor limit, branch merge, and the outer merge share ?2.
-        assert_eq!(query.sql.matches("LIMIT ?2").count(), 3);
-        assert!(!query.sql.contains("UNION"));
+        )
+        .sql;
+        assert!(sql.contains("WHERE next.actor_uri = f.target_actor_uri"));
+        assert!(sql.contains("WHERE next.actor_uri = walk.author"));
+        assert!(sql.contains("next.id) < (walk.timestamp, walk.status_id)"));
+        assert!(sql.contains("next.visibility IN ('public', 'unlisted', 'private')"));
+        assert!(sql.contains("f.state = 'accepted'"));
+        // The first row of each actor and each following one.
+        assert_eq!(sql.matches("LIMIT 1\n").count(), 2);
     }
 
     #[test]
-    fn remote_forward_page_orders_each_actor_ascending() {
-        let cursor = ResolvedTimelineCursor {
+    fn a_walk_step_repeats_only_the_bound_ahead() {
+        let forward = ResolvedTimelineCursor {
             forward: true,
-            max_timestamp: None,
-            max_id: None,
-            min_timestamp: Some("2026-01-01T00:00:00Z".to_owned()),
-            min_id: Some("status-min".to_owned()),
+            ..both_cursor()
         };
-        let query = home_timeline_candidate_query(
-            "viewer",
-            &cursor,
-            20,
-            HomeTimelineCandidateSource::Remote,
-            false,
-        );
-
-        assert!(
-            query
-                .sql
-                .contains("ORDER BY rs_actor.published_at ASC, rs_actor.id ASC")
-        );
-        assert!(query.sql.contains("rs_actor.published_at >= ?2"));
-        assert!(
-            query
-                .sql
-                .contains("(rs_actor.published_at > ?2 OR rs_actor.id > ?3)")
-        );
-        assert!(query.sql.contains("LIMIT ?4"));
+        for (cursor, past, ahead, behind) in [
+            (both_cursor(), "<", ">= ?4", "<= ?2"),
+            (forward, ">", "<= ?2", ">= ?4"),
+        ] {
+            let sql = home_timeline_candidate_query(
+                "viewer",
+                &cursor,
+                20,
+                HomeTimelineCandidateSource::Remote,
+                false,
+            )
+            .sql;
+            let step = &sql[sql.find("walk.author").expect("a step")..];
+            assert!(step.contains(&format!("next.id) {past} (walk.timestamp, walk.status_id)")));
+            assert!(step.contains(&format!("next.published_at {ahead}")));
+            assert!(!step.contains(&format!("next.published_at {behind}")));
+        }
     }
 
     #[test]
@@ -491,19 +540,35 @@ mod tests {
             true,
         );
 
-        assert_eq!(remote.sql.matches("UNION").count(), 1);
+        assert_eq!(remote.sql.matches("UNION\n").count(), 1);
         assert!(remote.sql.contains("remote_status_hashtags"));
         assert!(remote.sql.contains("ON rs.id = h.status_id"));
-        assert!(
-            remote
-                .sql
-                .contains("rs_actor.actor_uri = f.target_actor_uri")
-        );
-        // Per-actor limit, that branch's merge, the tag branch, and the outer merge.
-        assert_eq!(remote.sql.matches("LIMIT ?2").count(), 4);
+        assert!(remote.sql.contains("next.actor_uri = f.target_actor_uri"));
+        // The walk, the tag branch, and the outer merge.
+        assert_eq!(remote.sql.matches("LIMIT ?2").count(), 3);
 
-        assert!(!local.sql.contains("rs_actor"));
         assert!(local.sql.contains("s.account_id = ?1"));
         assert!(local.sql.contains("s.account_id = f.target_account_id"));
+    }
+
+    /// `scripts/check_query_plans.py` runs this fixture. After a deliberate
+    /// change to the SQL, copy the new text there.
+    #[test]
+    fn remote_page_matches_the_query_plan_fixture() {
+        let cursor = max_cursor();
+        let query = home_timeline_candidate_query(
+            "viewer",
+            &cursor,
+            20,
+            HomeTimelineCandidateSource::Remote,
+            false,
+        );
+        let words = |sql: &str| sql.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(
+            words(&query.sql),
+            words(include_str!(
+                "../../../../scripts/fixtures/home_remote_max_id.sql"
+            ))
+        );
     }
 }

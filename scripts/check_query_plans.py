@@ -38,63 +38,97 @@ def assert_seeks_alias(plan: str, label: str, alias: str) -> None:
         raise RuntimeError(f"{label}: expected a seek on `{alias}`, got:\n{plan}")
 
 
-def assert_remote_home_actor_slices(conn: sqlite3.Connection) -> None:
-    """Each followed actor is an ordered index walk, then the slices are merged.
+HOME_REMOTE_SQL = REPO_ROOT / "scripts" / "fixtures" / "home_remote_max_id.sql"
 
-    The merge may sort. The per-actor scan must not: `id` has to be in
-    `idx_remote_statuses_actor_published`, or SQLite sorts that tie and the
-    `LIMIT` no longer stops on the index.
-    """
-    index_sql = conn.execute(
-        "SELECT sql FROM sqlite_master WHERE name = 'idx_remote_statuses_actor_published'"
-    ).fetchone()
-    if index_sql is None or "id DESC" not in index_sql[0]:
-        raise RuntimeError(
-            "idx_remote_statuses_actor_published must be "
-            f"(actor_uri, published_at DESC, id DESC), got {index_sql}"
-        )
 
-    sql = """
-        SELECT 'remote' AS source, rs.id AS status_id, rs.published_at AS timestamp
-        FROM follows f
-        JOIN remote_statuses rs
-          ON rs.id IN (
-            SELECT rs_actor.id
-            FROM remote_statuses rs_actor
-            WHERE rs_actor.actor_uri = f.target_actor_uri
-              AND rs_actor.visibility IN ('public', 'unlisted', 'private')
-              AND rs_actor.published_at <= ?
-              AND (rs_actor.published_at < ? OR rs_actor.id < ?)
-            ORDER BY rs_actor.published_at DESC, rs_actor.id DESC
-            LIMIT ?
-          )
-        WHERE f.follower_account_id = ?
-          AND f.state = 'accepted'
-        ORDER BY rs.published_at DESC, rs.id DESC
-        LIMIT ?
-    """
-    plan = plan_text(
-        conn,
-        sql,
-        (
-            "2026-01-15T12:00:00Z",
-            "2026-01-15T12:00:00Z",
-            "rs-50",
-            80,
-            "acct-1",
-            80,
-        ),
-    )
+def assert_remote_home_walk(conn: sqlite3.Connection) -> None:
+    """The home page walks followed actors one row at a time. The fixture is the
+    SQL that `home_timeline/query.rs` builds; a unit test there keeps it equal."""
     label = "home remote followed actors"
-    assert_uses_index(plan, label)
+    sql = HOME_REMOTE_SQL.read_text()
+    params = ("acct-1", "2026-01-15T12:00:00Z", "rs-50", 80)
+    plan = plan_text(conn, sql, params)
     assert_seeks_alias(plan, label, "f")
-    assert_seeks_alias(plan, label, "rs_actor")
-    if "idx_remote_statuses_actor_published" not in plan:
-        raise RuntimeError(f"{label}: per-actor scan did not use the actor index:\n{plan}")
-    if "RIGHT PART OF ORDER BY" in plan:
-        raise RuntimeError(f"{label}: per-actor ORDER BY still sorts id ties:\n{plan}")
-    if "published_at<?" not in plan and "published_at<" not in plan:
-        raise RuntimeError(f"{label}: cursor bound was not an index range:\n{plan}")
+    # Each step seeks the actor's next row and needs no sort: `id` must stay in
+    # the index, or SQLite sorts timestamp ties and reads the actor's history.
+    steps = re.findall(r"SEARCH next USING.*?idx_remote_statuses_actor_published \(([^)]*)\)", plan)
+    if len(steps) != 2 or any("actor_uri=?" not in s or "published_at" not in s for s in steps):
+        raise RuntimeError(f"{label}: expected two bounded seeks per actor, got:\n{plan}")
+    if "TEMP B-TREE FOR LAST" in plan or "RIGHT PART OF ORDER BY" in plan:
+        raise RuntimeError(f"{label}: a step sorts:\n{plan}")
+    expected = conn.execute(
+        """SELECT 'remote', rs.id, rs.published_at
+           FROM remote_statuses rs JOIN follows f ON f.target_actor_uri = rs.actor_uri
+           WHERE f.follower_account_id = ?1 AND f.state = 'accepted'
+             AND rs.visibility IN ('public', 'unlisted', 'private')
+             AND (rs.published_at, rs.id) < (?2, ?3)
+           ORDER BY rs.published_at DESC, rs.id DESC LIMIT ?4""",
+        params,
+    ).fetchall()
+    rows = conn.execute(sql, params).fetchall()
+    if not expected or rows != expected:
+        raise RuntimeError(f"{label}: walked {len(rows)} rows, expected {len(expected)}")
+
+
+WORKER_SRC = REPO_ROOT / "crates" / "cfwdon-worker" / "src"
+
+
+def rust_sql(path: str, *needles: str) -> str:
+    """The one SQL string in a source file that contains every needle."""
+    found = [
+        text
+        for text in re.findall(r'"((?:SELECT|WITH|UPDATE|DELETE|INSERT)\b[^"]*)"', (WORKER_SRC / path).read_text())
+        if all(needle in text for needle in needles)
+    ]
+    if len(found) != 1:
+        raise RuntimeError(f"{path}: {len(found)} SQL strings contain {needles}, expected one")
+    return found[0]
+
+
+def assert_searched_queries(conn: sqlite3.Connection) -> None:
+    """The plans `scripts/query_search` chose for the queries that read the most
+    rows in production, on the SQL as it stands in the source. Production has no
+    `ANALYZE` statistics, so neither does the database they are planned on."""
+    fresh = sqlite3.connect(":memory:")
+    apply_migrations(fresh)
+    in_json = "IN (SELECT value FROM json_each(?1))"
+    jobs = "background_jobs.rs"
+    for label, sql, needle in [
+        ("mentioned local accounts",
+         rust_sql("statuses/response_mentions.rs", "lower(username) {}")
+         .replace("{}", in_json).replace("{APPROVED_ONLY}", "1 = 1"),
+         "idx_accounts_lower_username"),
+        ("mentioned remote actors",
+         rust_sql("statuses/response_mentions.rs", "pair.value")
+         .replace("{REMOTE_ACTOR_ROW_COLUMNS}", "actor_uri"),
+         "idx_remote_actors_domain_username_unique (<expr>=? AND <expr>=?)"),
+        ("new directory accounts", rust_sql("accounts/store.rs", "created_at AS sort_key"),
+         "idx_accounts_discoverable_created"),
+        ("active local authors",
+         rust_sql("store/instance/store.rs", "author.statuses_count > 0").replace("{days}", "28"),
+         "USING COVERING INDEX idx_statuses_account_created_id (account_id=? AND created_at>?)"),
+        ("trending tags", rust_sql("tags.rs", "HAVING SUM(statuses_count) >= ?2"),
+         "SEARCH rs USING INDEX sqlite_autoindex_remote_statuses_1 (id=?)"),
+        ("job duplicate check", rust_sql(jobs, "WHERE NOT EXISTS"),
+         "idx_background_jobs_live (job_type=? AND payload_json=?)"),
+        ("job claim by payload", rust_sql(jobs, "SET status = 'running'", "payload_json = ?2"),
+         "idx_background_jobs_live (job_type=? AND payload_json=?)"),
+        ("due job claim", rust_sql(jobs, "SET status = 'running'", "LIMIT ?2"),
+         "idx_background_jobs_live"),
+        ("admin job list", rust_sql("admin_api/jobs.rs", "AND status = ?1", "'failed')"), "idx_background_jobs_live"),
+        ("stale job failure", rust_sql(jobs, "SET status = 'failed'"), "idx_background_jobs_live"),
+        ("stale job requeue", rust_sql(jobs, "SET status = 'pending'"), "idx_background_jobs_live"),
+    ]:
+        slots = max((int(n) for n in re.findall(r"\?(\d+)", sql)), default=0)
+        plan = plan_text(fresh, sql, ("[]",) * slots)
+        if needle not in plan:
+            raise RuntimeError(f"{label}: expected {needle}, got:\n{plan}")
+
+    fresh.close()
+
+    counted = conn.execute("SELECT count FROM row_counts WHERE table_name = 'accounts'").fetchone()
+    if counted != conn.execute("SELECT COUNT(*) FROM accounts").fetchone():
+        raise RuntimeError(f"row_counts for accounts is {counted}")
 
 
 def assert_retention_prunes_seek_age(conn: sqlite3.Connection) -> None:
@@ -270,7 +304,7 @@ def assert_remote_purge_slices(conn: sqlite3.Connection) -> None:
         if not rows:
             break
         last = rows[-1]
-        conn.execute(purge_sql, (retention, cursor[0], cursor[1], last[1], last[0]))
+        conn.execute(purge_sql, (cursor[0], cursor[1], last[1], last[0]))
         cursor = (last[1], last[0])
     remaining = sorted(
         row[0] for row in conn.execute("SELECT id FROM remote_statuses WHERE id LIKE 'stale-%'")
@@ -289,7 +323,7 @@ def assert_remote_purge_slices(conn: sqlite3.Connection) -> None:
     if "SCAN rs " in plan and "USING" not in plan.split("SCAN rs ", 1)[1].split(")", 1)[0]:
         raise RuntimeError(f"remote purge slice scans remote_statuses:\n{plan}")
     # Each kept-if-referenced probe (boost, quote, reply) seeks its index.
-    plan = plan_text(conn, purge_sql, (retention, "", "", "2020-01-05", "stale-5"))
+    plan = plan_text(conn, purge_sql, ("", "", "2020-01-05", "stale-5"))
     probes = re.findall(r"'(\w+) ref USING", plan)
     if probes != ["SEARCH"] * 6:
         raise RuntimeError(f"remote purge reference probes must seek, got:\n{plan}")
@@ -1027,7 +1061,8 @@ def main() -> int:
                     for alias in seek_alias.split(","):
                         assert_seeks_alias(plan, label, alias)
                 assert_no_null_cursor_disjunction(plan, sql, label)
-            assert_remote_home_actor_slices(conn)
+            assert_remote_home_walk(conn)
+            assert_searched_queries(conn)
             assert_retention_prunes_seek_age(conn)
             assert_thread_queries(conn)
             assert_timeline_cursor_queries(conn)

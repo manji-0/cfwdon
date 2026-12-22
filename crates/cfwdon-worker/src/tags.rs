@@ -587,6 +587,8 @@ fn trending_tags_cutoff_iso() -> Result<String> {
         })
 }
 
+/// `CROSS JOIN` starts from the hashtag rows. Left to choose, SQLite walks every
+/// public status instead.
 fn trending_tags_metrics_sql() -> &'static str {
     "SELECT tag,
             SUM(statuses_count) AS statuses_count,
@@ -598,7 +600,7 @@ fn trending_tags_metrics_sql() -> &'static str {
                 COUNT(DISTINCT h.account_id) AS accounts_count,
                 MAX(h.created_at) AS last_status_at
          FROM status_hashtags h
-         JOIN statuses s ON s.id = h.status_id
+         CROSS JOIN statuses s ON s.id = h.status_id
          WHERE s.visibility = 'public'
            AND h.created_at >= ?1
          GROUP BY h.tag
@@ -608,7 +610,7 @@ fn trending_tags_metrics_sql() -> &'static str {
                 COUNT(DISTINCT h.actor_uri) AS accounts_count,
                 MAX(h.published_at) AS last_status_at
          FROM remote_status_hashtags h
-         JOIN remote_statuses rs ON rs.id = h.status_id
+         CROSS JOIN remote_statuses rs ON rs.id = h.status_id
          WHERE rs.visibility = 'public'
            AND h.published_at >= ?1
          GROUP BY h.tag

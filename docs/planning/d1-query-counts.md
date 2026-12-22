@@ -196,8 +196,60 @@ Each cell gives statements / serial rounds / rows read. The SSE rows come from `
 - **What got worse.** The page with embeds starts two more serial rounds. Boost and quote targets load in a second wave, and the authors of remote replies' parents load after rendering, as on the home timeline. That page and the first poll after connect also read more rows, because ids are looked up in both status tables. With 20,000 unrelated statuses added, neither page of notifications reads more rows.
 - **Streams that stayed silent.** The server ends a stream once its isolate has counted 900 D1 statements since the last request began. With every stream open at once, the old code reached that limit in three of four runs, and the `public` or `user` stream closed before it sent an event. The fourth run first waited for closed streams to stop polling, and delivered everything. The new code did not reach the limit in any run.
 - **Payload differences.** Both versions send the same events, including when the viewer mutes an author or a thread or filters a keyword. In both, the `public`, `hashtag`, and `list` streams still deliver posts by a muted local author. Two fields that were empty now match the timeline API: `in_reply_to_account_id` on replies, and `mentions` on a quoted remote status.
-- **Not fixed: rows read on `user` connect.** With 20,000 unrelated remote statuses added, both versions read about 40,000 rows. The query for remote home posts scans them.
 - **Not fixed: remote statuses look edited.** `remote/store/upsert_sql.rs` stores the time of receipt in `updated_at`, and the edit check compares it with `published_at`. Each tracked remote status therefore costs about 14 statements and one `status.update` event on its first check, in both versions. The first poll after connect checks one such status here.
+
+## Search for the cheapest queries (cfwdon)
+
+<!-- derived-from #billed-quota-usage -->
+
+The scenario above has nine accounts, so it hides reads that grow with the instance. Production statistics (`wrangler d1 insights`, 7 days to 2026-12-22) showed 37.7 million rows read by 257 distinct statements, and three of them made up 69%.
+
+### How the search works
+
+`just query-search` tries every subset of the candidate indexes and triggers, and every way to write each query. It runs on the local D1 engine, which reports the same `rows_read` and `rows_written` that Cloudflare bills. It ranks the results by one week of production run counts:
+
+`score = rows read + 1000 x rows written`
+
+The factor is the price ratio: $0.001 per million rows read, $1.00 per million rows written.
+
+- **Data.** `dataset.py` builds four databases: production's row counts and skew, 10 times the accounts with 600 follows and 2,000 waiting jobs, a few local authors with long histories, and one quiet follow in a busy federation.
+- **Rejection.** A query is out if its rows differ from the current SQL's on any of them. It is also out if it reads over 5% more than the current SQL on any but the first.
+- **Limits.** It only compares the candidates listed in `workload.mjs`. A better query that nobody wrote down is not found.
+
+### What it chose
+
+Rows read per run on the production-shaped database. Migration 142 holds the schema changes.
+
+| Query | Before | After | Change |
+| --- | ---: | ---: | --- |
+| Home, remote authors | 3,531 | 135 | Recursive walk: one seek per followed author, one per row. Reads one page, not four |
+| Home, local authors | 242 | 44 | `UNION ALL` when no tag is followed. Reads one page, not four |
+| Mentioned local accounts | 4,307 | 10 | Index on `lower(username)` |
+| Mentioned remote actors | 279 | 7 | Join on the two indexed expressions |
+| Count of accounts | 4,304 | 1 | `row_counts`, kept by triggers |
+| Count of local statuses | 321 | 4 | Sum of `account_stats` |
+| Active users | 321 | 8 | One seek per author |
+| Sign-ups by week | 7,660 | 3,368 | One pass, no `GROUP BY` sorter |
+| Hourly purge of remote statuses | 11,201 | 693 | Starts from actors nobody follows |
+| Trending tags | 11,594 | 755 | `CROSS JOIN` starts from the tag rows |
+| Account statuses, `min_id` | 456 | 14 | Row value comparison, which an index can seek |
+| Directory | 4,308 | 6 | Partial index on discoverable accounts |
+
+A background job went from 10 written rows to 6 over its life. Its two indexes covered 27,000 finished jobs. One partial index that leaves them out replaces both. This breaks the 5% rule: claiming due jobs reads every unfinished job. A lasting backlog of 2,000 jobs adds 1.4 million rows read a week, and the second index would add 4,400 rows written, which cost as much as 4.4 million reads.
+
+The home timeline now reads one page of candidates and widens to four only when muted posts leave the page short. That case costs three more serial rounds.
+
+For local authors, the search's winner was a flattened walk that reads 34 rows instead of 44. It read up to 46% more than the plain join with 300 local follows, so the join stays.
+
+### What it rejected
+
+- **A covering index for the home walk.** It saves no billed rows.
+- **An index on `remote_actors (domain)`.** The writes cost more than the peer list saves.
+- **An index on `accounts (datetime(created_at))`.** It changes the score by 0.2%.
+
+`idx_remote_statuses_published_id` stays although no measured query used it: status search sorts by it.
+
+`scripts/check_query_plans.py` checks these plans in CI, on the SQL as it stands in the source.
 
 ## Where each server still pays more
 

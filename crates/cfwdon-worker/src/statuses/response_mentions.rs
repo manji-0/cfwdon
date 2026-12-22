@@ -231,16 +231,16 @@ pub(super) async fn load_mention_local_accounts(
         .collect())
 }
 
-fn mention_remote_acct_key(username: &str, domain: &str) -> String {
-    format!("{username}@{domain}")
-}
-
+/// `?1` is a JSON array of `[username, domain]`, lowercase. Each pair seeks the
+/// unique index on `(lower(username), lower(domain))`; `IN` over a joined
+/// `username@domain` reads every actor.
 fn mention_remote_actors_sql() -> String {
     format!(
         "SELECT {REMOTE_ACTOR_ROW_COLUMNS}
-         FROM remote_actors
-         WHERE (lower(username) || '@' || lower(domain)) {}",
-        sql_in_json_each(1)
+         FROM json_each(?1) pair
+         CROSS JOIN remote_actors
+           ON lower(username) = pair.value ->> 0
+          AND lower(domain) = pair.value ->> 1"
     )
 }
 
@@ -257,11 +257,7 @@ pub(super) async fn load_mention_remote_actors(
         return Ok(HashMap::new());
     }
 
-    let acct_keys = pairs
-        .iter()
-        .map(|(username, domain)| mention_remote_acct_key(username, domain))
-        .collect::<Vec<_>>();
-    let keys_json = json_string_array(&acct_keys);
+    let keys_json = serde_json::to_string(&pairs)?;
     let binding = D1Type::Text(keys_json.as_str());
     let result = db
         .prepare(mention_remote_actors_sql())
@@ -287,7 +283,7 @@ pub(super) async fn load_mention_remote_actors(
 mod tests {
     use super::{
         MentionLookupKeys, mention_local_accounts_sql, mention_lookup_keys,
-        mention_remote_acct_key, mention_remote_actors_sql, mention_remote_pair,
+        mention_remote_actors_sql, mention_remote_pair,
     };
     use crate::auth::APPROVED_ONLY;
     use cfwdon_domain::AccountHandle;
@@ -345,16 +341,10 @@ mod tests {
     }
 
     #[test]
-    fn mention_remote_actors_sql_uses_json_each_composite_acct() {
+    fn mention_remote_actors_sql_compares_the_indexed_expressions() {
         let sql = mention_remote_actors_sql();
 
-        assert!(sql.contains(
-            "WHERE (lower(username) || '@' || lower(domain)) IN (SELECT value FROM json_each(?1))"
-        ));
-        assert!(!sql.contains("lower(username) = ?"));
-        assert_eq!(
-            mention_remote_acct_key("bob", "remote.example"),
-            "bob@remote.example"
-        );
+        assert!(sql.contains("lower(username) = pair.value ->> 0"));
+        assert!(sql.contains("lower(domain) = pair.value ->> 1"));
     }
 }

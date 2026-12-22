@@ -53,7 +53,7 @@ pub(crate) async fn list_home_timeline_candidate_ids(
     ))
 }
 
-async fn list_home_timeline_candidate_ids_for_source(
+pub(crate) async fn list_home_timeline_candidate_ids_for_source(
     db: &D1Database,
     viewer_account_id: &str,
     cursor: &ResolvedTimelineCursor,

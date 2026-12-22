@@ -163,7 +163,8 @@ pub(crate) fn append_remote_status_id_cursor_parts<'a>(
 
 /// A cursor naming a status deleted since the page was served still resolves,
 /// through `timeline_cursor_tombstones`, to the position the status held, so a
-/// client can keep paging.
+/// client can keep paging. The row value comparison is an index range; an
+/// unknown id compares with NULL and matches nothing.
 fn append_status_id_cursor_parts<'a>(
     bindings: &mut Vec<D1Type<'a>>,
     source_table: &str,
@@ -194,12 +195,7 @@ fn append_status_id_cursor_parts<'a>(
              )"
         ));
         parts.predicates.push(format!(
-            "EXISTS (
-                SELECT 1
-                FROM max_cursor
-                WHERE {qualified_timestamp} < max_cursor.{timestamp_column}
-                   OR ({qualified_timestamp} = max_cursor.{timestamp_column} AND {qualified_id} < max_cursor.id)
-            )"
+            "({qualified_timestamp}, {qualified_id}) < (SELECT {timestamp_column}, id FROM max_cursor)"
         ));
     }
 
@@ -221,12 +217,7 @@ fn append_status_id_cursor_parts<'a>(
              )"
         ));
         parts.predicates.push(format!(
-            "EXISTS (
-                SELECT 1
-                FROM min_cursor
-                WHERE {qualified_timestamp} > min_cursor.{timestamp_column}
-                   OR ({qualified_timestamp} = min_cursor.{timestamp_column} AND {qualified_id} > min_cursor.id)
-            )"
+            "({qualified_timestamp}, {qualified_id}) > (SELECT {timestamp_column}, id FROM min_cursor)"
         ));
     }
 

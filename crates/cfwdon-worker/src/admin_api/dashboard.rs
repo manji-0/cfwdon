@@ -59,7 +59,8 @@ pub(crate) async fn admin_dashboard_response(
         &db,
         "SELECT COUNT(*) AS count
          FROM background_jobs
-         WHERE status IN ('pending', 'running')",
+         WHERE status IN ('pending', 'running', 'failed')
+           AND status IN ('pending', 'running')",
     )
     .await?;
     let stuck_inbox_activities = admin_stuck_inbox_count(&db).await?;

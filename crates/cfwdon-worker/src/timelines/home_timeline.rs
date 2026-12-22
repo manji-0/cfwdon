@@ -60,6 +60,12 @@ pub(crate) async fn home_timeline_response(
     // filters are only applied after candidates load, so all three share a wave.
     let caps = load_account_capabilities(&db, viewer.id()).await?;
     let viewer_has_thread_mutes = caps.has_thread_mutes;
+    // One row past the page tells whether another page follows. Most pages hide
+    // nothing, so read that many first and widen only when a page comes up short.
+    let page_window = limit.saturating_add(1);
+    let list_candidates = |window: u32| {
+        list_home_timeline_candidate_ids(&db, viewer.id(), &cursor, window, caps.has_followed_tags)
+    };
     let (filter_matcher, muted_actor_uris, candidate_rows) = futures_util::try_join!(
         async {
             if caps.has_filters {
@@ -69,24 +75,32 @@ pub(crate) async fn home_timeline_response(
             }
         },
         list_active_muted_actor_uris_for_account(&db, viewer.id()),
-        list_home_timeline_candidate_ids(
-            &db,
-            viewer.id(),
-            &cursor,
-            query_limit,
-            caps.has_followed_tags,
-        ),
+        list_candidates(page_window),
     )?;
-    let entries = timeline_entries_from_candidate_rows(
+    let load_visible = |rows: Vec<HomeTimelineCandidateRow>| {
+        visible_candidates_from_rows(
+            &db,
+            &config,
+            &viewer,
+            viewer_has_thread_mutes,
+            &muted_actor_uris,
+            rows,
+            limit,
+            cursor.forward,
+        )
+    };
+    let more_rows_exist = candidate_rows.len() >= page_window as usize;
+    let mut visible = load_visible(candidate_rows).await?;
+    if more_rows_exist && visible.candidates.len() < page_window as usize {
+        visible = load_visible(list_candidates(query_limit).await?).await?;
+    }
+    let entries = render_visible_candidates(
         &db,
         &config,
         &viewer,
         &filter_matcher,
         viewer_has_thread_mutes,
-        &muted_actor_uris,
-        candidate_rows,
-        limit,
-        cursor.forward,
+        visible,
     )
     .await?;
 
@@ -110,6 +124,67 @@ pub(super) async fn timeline_entries_from_candidate_rows(
     limit: u32,
     forward: bool,
 ) -> Result<Vec<TimelineEntry>> {
+    let visible = visible_candidates_from_rows(
+        db,
+        config,
+        viewer,
+        viewer_has_thread_mutes,
+        muted_actor_uris,
+        candidate_rows,
+        limit,
+        forward,
+    )
+    .await?;
+    render_visible_candidates(
+        db,
+        config,
+        viewer,
+        filter_matcher,
+        viewer_has_thread_mutes,
+        visible,
+    )
+    .await
+}
+
+/// The candidates of one page that the viewer may see, plus one more when
+/// there is one, and the accounts of their local authors.
+struct VisibleCandidates {
+    candidates: Vec<PublicTimelineCandidateEntry>,
+    local_accounts_by_id: HashMap<String, LocalAccount>,
+}
+
+async fn render_visible_candidates(
+    db: &D1Database,
+    config: &AppConfig,
+    viewer: &LocalAccount,
+    filter_matcher: &AccountFilterMatcher,
+    viewer_has_thread_mutes: bool,
+    visible: VisibleCandidates,
+) -> Result<Vec<TimelineEntry>> {
+    candidate_render::timeline_entries_from_candidates(
+        db,
+        config,
+        Some(viewer),
+        Some(filter_matcher),
+        &visible.local_accounts_by_id,
+        visible.candidates,
+        false,
+        Some(viewer_has_thread_mutes),
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn visible_candidates_from_rows(
+    db: &D1Database,
+    config: &AppConfig,
+    viewer: &LocalAccount,
+    viewer_has_thread_mutes: bool,
+    muted_actor_uris: &HashSet<String>,
+    candidate_rows: Vec<HomeTimelineCandidateRow>,
+    limit: u32,
+    forward: bool,
+) -> Result<VisibleCandidates> {
     let mut local_candidate_ids = Vec::new();
     let mut remote_candidate_ids = Vec::new();
     for row in &candidate_rows {
@@ -197,16 +272,8 @@ pub(super) async fn timeline_entries_from_candidate_rows(
         }
     }
 
-    let candidates = select_public_timeline_candidates(candidates, limit, forward);
-    candidate_render::timeline_entries_from_candidates(
-        db,
-        config,
-        Some(viewer),
-        Some(filter_matcher),
-        &local_accounts_by_id,
-        candidates,
-        false,
-        Some(viewer_has_thread_mutes),
-    )
-    .await
+    Ok(VisibleCandidates {
+        candidates: select_public_timeline_candidates(candidates, limit, forward),
+        local_accounts_by_id,
+    })
 }
