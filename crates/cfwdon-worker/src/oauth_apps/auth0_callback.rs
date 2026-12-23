@@ -10,6 +10,8 @@ use crate::oauth_store::{
     set_auth0_session_cookies,
 };
 use crate::runtime_config::load_config;
+use crate::store::invites::{invite_code_from_url, invite_is_usable};
+use crate::tracked_d1::D1Database;
 use serde::Deserialize;
 use worker::{Request, Response, Result, RouteContext};
 
@@ -116,7 +118,11 @@ async fn auth0_callback_response_inner(req: Request, ctx: RouteContext<()>) -> R
         })?;
     // A pending account signs in too; the API then answers its requests
     // with Mastodon's 403 "pending approval".
-    if find_account_id_holding_email(&db, &email).await?.is_none() {
+    // Someone with an invite has no account yet: the invite page makes it from
+    // this session's verified e-mail.
+    if find_account_id_holding_email(&db, &email).await?.is_none()
+        && !returns_to_usable_invite(&db, &session.return_url).await?
+    {
         let mut response = access_authenticated_without_account_response(&config)?;
         clear_auth0_authorize_state_cookie(&mut response)?;
         return Ok(response);
@@ -131,6 +137,13 @@ async fn auth0_callback_response_inner(req: Request, ctx: RouteContext<()>) -> R
     )?;
     clear_auth0_authorize_state_cookie(&mut response)?;
     Ok(response)
+}
+
+async fn returns_to_usable_invite(db: &D1Database, return_url: &str) -> Result<bool> {
+    match invite_code_from_url(return_url) {
+        Some(code) => invite_is_usable(db, &code).await,
+        None => Ok(false),
+    }
 }
 
 async fn exchange_auth0_authorization_code(

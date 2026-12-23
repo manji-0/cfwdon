@@ -282,8 +282,8 @@ pub(crate) async fn find_authenticated_local_account_with_roles(
 }
 
 /// The account the request's Auth0 identity signs in as, by its e-mail, with
-/// the identity's roles. An identity never creates an account: sign-ups go
-/// through `POST /api/v1/accounts`, which applies `REGISTRATIONS_MODE`.
+/// the identity's roles. This never creates an account: sign-ups go
+/// through `POST /api/v1/accounts` or an invite, which ask `sign_up_approval`.
 pub(crate) async fn find_auth0_credential_account(
     req: &Request,
     db: &D1Database,

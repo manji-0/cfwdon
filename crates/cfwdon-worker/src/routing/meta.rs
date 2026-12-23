@@ -19,8 +19,8 @@ use crate::markers::{markers_response, save_markers_response};
 use crate::meta_placeholder_routes::{
     annual_report_action_response, annual_report_response, annual_report_state_response,
     annual_reports_response, check_email_confirmation_response, create_email_confirmation_response,
-    donation_campaigns_response, email_confirmation_page_response, oembed_response,
-    streaming_placeholder_response,
+    donation_campaigns_response, email_confirmation_page_response, invite_response,
+    oembed_response, streaming_placeholder_response,
 };
 use crate::reports::create_report;
 use worker::Router;
@@ -142,6 +142,12 @@ pub(crate) fn add_meta_routes(router: Router<'static, ()>) -> Router<'static, ()
         })
         .delete_async("/api/v1/admin/ip_blocks/:id", |req, ctx| async move {
             admin_ip_block_delete_response(req, ctx).await
+        })
+        .get_async("/invite/:code", |req, ctx| async move {
+            invite_response(req, ctx).await
+        })
+        .post_async("/invite/:code", |req, ctx| async move {
+            invite_response(req, ctx).await
         })
         .get_async("/api/oembed", |req, ctx| async move {
             oembed_response(req, ctx).await

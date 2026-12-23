@@ -61,7 +61,7 @@ ALLOWED_INCLUDING_PENDING = {
     ("auth/account_store.rs", "ensure_account_keys"): (
         "reloads the account the caller already holds after writing its keys"
     ),
-    ("meta_placeholder_routes/account_registration.rs", "create_account_placeholder_response"): (
+    ("meta_placeholder_routes/account_registration.rs", "registration_uniqueness"): (
         "sign-up uniqueness: a pending account keeps its username"
     ),
     ("oauth_apps/authorize_route.rs", "authorize_account_by_password"): (

@@ -2,8 +2,8 @@ use cfwdon_domain::{
     AccountApproval, AccountId, AccountKeyMaterial, ApprovalReview, ComposingRegistration,
     IpSignUpDecision, LocalAccount, QuoteApprovalPolicy, RegistrationEvent, RegistrationFieldIssue,
     RegistrationUniquenessFacts, RegistrationValidationErrors, RegistrationsMode,
-    RegistrationsModeSetting, ReviewOutcome, Visibility, registration_uniqueness_errors,
-    sign_up_approval,
+    RegistrationsModeSetting, ReviewOutcome, SignUpInvitation, Visibility,
+    registration_uniqueness_errors, sign_up_approval,
 };
 use stateright::{Checker, Model, Property};
 
@@ -13,8 +13,8 @@ pub(crate) struct RegistrationPipelineModel;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum RegistrationStage {
     Composing,
-    /// The client address is in a `sign_up_block` range: refused before the
-    /// form is read.
+    /// The client address is in a `sign_up_block` range, or registrations are
+    /// closed and there is no invite: refused before the form is read.
     Refused,
     Validated,
     ValidationFailed,
@@ -44,6 +44,8 @@ pub(crate) struct RegistrationPipelineModelState {
     /// The `REGISTRATIONS_MODE` setting; `setting.mode()` is the mode in force.
     pub(crate) setting: RegistrationsModeSetting,
     pub(crate) ip: IpSignUpDecision,
+    /// Whether the sign-up came through a usable invite.
+    pub(crate) invitation: SignUpInvitation,
     /// Set when the account is inserted; `None` before and after rejection.
     pub(crate) approval: Option<AccountApproval>,
     /// An admin approved the account.
@@ -227,7 +229,7 @@ pub(crate) fn apply_registration_pipeline_validate(
 pub(crate) fn registration_pipeline_sign_up_approval(
     state: &RegistrationPipelineModelState,
 ) -> Option<AccountApproval> {
-    sign_up_approval(state.setting.mode(), state.ip).ok()
+    sign_up_approval(state.setting.mode(), state.ip, state.invitation).ok()
 }
 
 /// Whether a credential for the account authorizes API requests: the token
@@ -292,7 +294,11 @@ impl Model for RegistrationPipelineModel {
                         for username_taken in [false, true] {
                             for email_taken in [false, true] {
                                 for setting in RegistrationsModeSetting::ALL {
-                                    for ip in IpSignUpDecision::ALL {
+                                    for (ip, invitation) in
+                                        IpSignUpDecision::ALL.into_iter().flat_map(|ip| {
+                                            SignUpInvitation::ALL.map(|invitation| (ip, invitation))
+                                        })
+                                    {
                                         states.push(RegistrationPipelineModelState {
                                             stage: RegistrationStage::Composing,
                                             username,
@@ -303,6 +309,7 @@ impl Model for RegistrationPipelineModel {
                                             email_taken,
                                             setting,
                                             ip,
+                                            invitation,
                                             approval: None,
                                             reviewed: false,
                                         });
@@ -503,17 +510,19 @@ impl Model for RegistrationPipelineModel {
                 },
             ),
             Property::always(
-                "refused_only_for_a_blocked_address_or_closed_registrations",
+                "refused_only_for_a_blocked_address_or_closed_registrations_without_an_invite",
                 |_, state: &RegistrationPipelineModelState| {
                     state.stage != RegistrationStage::Refused
                         || state.ip == IpSignUpDecision::Blocked
-                        || state.setting.mode() == RegistrationsMode::Closed
+                        || (state.setting.mode() == RegistrationsMode::Closed
+                            && state.invitation == SignUpInvitation::Uninvited)
                 },
             ),
             Property::always(
-                "closed_registrations_never_create_an_account",
+                "closed_registrations_create_an_account_only_by_invite",
                 |_, state: &RegistrationPipelineModelState| {
                     state.setting.mode() != RegistrationsMode::Closed
+                        || state.invitation == SignUpInvitation::Invited
                         || !matches!(
                             state.stage,
                             RegistrationStage::Registered
@@ -537,8 +546,9 @@ impl Model for RegistrationPipelineModel {
             Property::always(
                 "held_sign_up_is_created_pending",
                 |_, state: &RegistrationPipelineModelState| {
-                    let needs_approval = state.setting.mode() == RegistrationsMode::Approved
-                        || state.ip == IpSignUpDecision::RequiresApproval;
+                    let needs_approval = state.ip == IpSignUpDecision::RequiresApproval
+                        || (state.setting.mode() == RegistrationsMode::Approved
+                            && state.invitation == SignUpInvitation::Uninvited);
                     state.stage != RegistrationStage::Registered
                         || state.approval
                             == Some(if needs_approval {
@@ -556,20 +566,22 @@ impl Model for RegistrationPipelineModel {
                 },
             ),
             Property::always(
-                "api_access_needs_open_sign_up_or_review",
+                "api_access_needs_open_sign_up_invite_or_review",
                 |_, state: &RegistrationPipelineModelState| {
                     !registration_pipeline_api_access(state)
                         || state.reviewed
-                        || (state.setting.mode() == RegistrationsMode::Open
-                            && state.ip == IpSignUpDecision::Open)
+                        || (state.ip == IpSignUpDecision::Open
+                            && (state.setting.mode() == RegistrationsMode::Open
+                                || state.invitation == SignUpInvitation::Invited))
                 },
             ),
             Property::always(
-                "only_an_explicit_open_setting_skips_review",
+                "only_an_explicit_open_setting_or_an_invite_skips_review",
                 |_, state: &RegistrationPipelineModelState| {
                     state.approval != Some(AccountApproval::Approved)
                         || state.reviewed
                         || state.setting == RegistrationsModeSetting::Named(RegistrationsMode::Open)
+                        || state.invitation == SignUpInvitation::Invited
                 },
             ),
             Property::always(
@@ -584,6 +596,13 @@ impl Model for RegistrationPipelineModel {
                 |_, state: &RegistrationPipelineModelState| {
                     state.stage == RegistrationStage::Provisioned
                         && state.approval == Some(AccountApproval::Pending)
+                },
+            ),
+            Property::sometimes(
+                "invite_into_closed_registrations_reachable",
+                |_, state: &RegistrationPipelineModelState| {
+                    state.setting.mode() == RegistrationsMode::Closed
+                        && registration_pipeline_api_access(state)
                 },
             ),
             Property::sometimes(

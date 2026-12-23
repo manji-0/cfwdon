@@ -340,22 +340,23 @@ pub const REFINEMENT_CATALOG: &[RefinementEntry] = &[
         domain_module: "cfwdon_domain::account::{registration, approval}",
         implementation_sites: &[
             "crates/cfwdon-worker/src/meta_placeholder_routes/account_registration.rs",
+            "crates/cfwdon-worker/src/meta_placeholder_routes/invite_sign_up.rs",
             "crates/cfwdon-worker/src/oauth_store.rs::oauth_access_token_auth_from_joined_row",
             "crates/cfwdon-worker/src/auth.rs::find_auth0_local_account_with_roles",
             "crates/cfwdon-worker/src/admin_api/accounts.rs::review_account_response",
         ],
-        abstraction: "registration field inputs + mode + IP decision + approval + pipeline stage",
+        abstraction: "registration field inputs + mode + IP decision + invitation + approval + pipeline stage",
         operations: &[
             OperationMapping {
                 model_action: "Validate",
                 domain_call: "sign_up_approval / ComposingRegistration::validate",
-                implementation_call: "create_account_placeholder_response / account_registration_api_details",
-                worker_guard: "registration form submitted; closed registrations and a blocked address are refused first",
+                implementation_call: "create_account_placeholder_response / invite_response / account_registration_api_details",
+                worker_guard: "registration form submitted; a blocked address, and closed registrations without an invite, are refused first",
             },
             OperationMapping {
                 model_action: "Register",
                 domain_call: "finalize_registration_validation / sign_up_approval",
-                implementation_call: "insert_registered_account (pending row in the same batch)",
+                implementation_call: "insert_registered_account (pending row and invite redemption in the same batch)",
                 worker_guard: "validated registration and unique username/email",
             },
             OperationMapping {

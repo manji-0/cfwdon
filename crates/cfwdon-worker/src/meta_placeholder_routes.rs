@@ -6,6 +6,7 @@ mod annual_reports;
 mod donation_campaigns;
 mod email_confirmation;
 mod follower_removal;
+mod invite_sign_up;
 mod listings;
 mod oauth;
 mod oembed;
@@ -23,6 +24,7 @@ pub(crate) use email_confirmation::{
     email_confirmation_page_response,
 };
 pub(crate) use follower_removal::remove_from_followers_response;
+pub(crate) use invite_sign_up::invite_response;
 pub(crate) use listings::{accounts_index_response, statuses_index_placeholder_response};
 pub(crate) use oauth::{
     app_verify_credentials_response, oauth_authorization_server_response,

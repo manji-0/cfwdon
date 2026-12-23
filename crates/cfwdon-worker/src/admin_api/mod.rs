@@ -14,6 +14,9 @@ use emojis::{
     admin_emojis_update_response,
 };
 use inbox::{admin_inbox_activities_response, admin_reclaim_inbox_activities_response};
+use invites::{
+    admin_invite_create_response, admin_invite_delete_response, admin_invites_list_response,
+};
 pub(crate) use ip_blocks::{
     admin_ip_block_create_response, admin_ip_block_delete_response, admin_ip_block_show_response,
     admin_ip_block_update_response, admin_ip_blocks_list_response,
@@ -136,6 +139,15 @@ fn admin_api_router() -> Router<'static, ()> {
         .delete_async("/api/cfwdon/admin/ip-blocks/:id", |req, ctx| async move {
             admin_ip_block_delete_response(req, ctx).await
         })
+        .get_async("/api/cfwdon/admin/invites", |req, ctx| async move {
+            admin_invites_list_response(req, ctx).await
+        })
+        .post_async("/api/cfwdon/admin/invites", |req, ctx| async move {
+            admin_invite_create_response(req, ctx).await
+        })
+        .delete_async("/api/cfwdon/admin/invites/:id", |req, ctx| async move {
+            admin_invite_delete_response(req, ctx).await
+        })
         .get_async("/api/cfwdon/admin/background-jobs", |req, ctx| async move {
             admin_background_jobs_response(req, ctx).await
         })
@@ -164,6 +176,7 @@ mod domain_blocks;
 mod emojis;
 mod guard;
 mod inbox;
+mod invites;
 mod ip_blocks;
 mod jobs;
 mod mastodon_admin;

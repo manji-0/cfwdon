@@ -26,7 +26,7 @@ pub(in crate::oauth_apps) use authorization_codes::{
     OAuthAuthorizationCodeRow, authorization_redirect_with_params, delete_oauth_authorization_code,
     issue_oauth_authorization_code, load_oauth_authorization_code,
 };
-pub(crate) use authorize_route::oauth_authorize_response;
+pub(crate) use authorize_route::{AUTHORIZE_PAGE_STYLE, oauth_authorize_response};
 pub(in crate::oauth_apps) use authorize_route::{
     access_authenticated_without_account_response, oauth_authorize_error_response,
 };
@@ -106,7 +106,7 @@ pub(crate) fn verify_account_password_hash(password: &str, hash: &str) -> bool {
         .is_some_and(|actual| constant_time_eq(actual.as_bytes(), expected.as_bytes()))
 }
 
-pub(in crate::oauth_apps) fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+pub(crate) fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     if left.len() != right.len() {
         return false;
     }
@@ -518,7 +518,7 @@ pub(crate) fn auth0_login_redirect_response(
     Ok(response)
 }
 
-pub(in crate::oauth_apps) fn redirect_response(location: &str) -> Result<Response> {
+pub(crate) fn redirect_response(location: &str) -> Result<Response> {
     let body = redirect_fallback_body(location);
     let mut response = Response::from_body(ResponseBody::Body(body.into_bytes()))?.with_status(302);
     response.headers_mut().set("Location", location)?;
@@ -536,7 +536,7 @@ fn redirect_fallback_body(location: &str) -> String {
     )
 }
 
-pub(in crate::oauth_apps) fn html_response(body: &str, status: u16) -> Result<Response> {
+pub(crate) fn html_response(body: &str, status: u16) -> Result<Response> {
     let mut response = Response::from_body(ResponseBody::Body(body.as_bytes().to_vec()))?;
     response
         .headers_mut()

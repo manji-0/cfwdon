@@ -9,6 +9,7 @@ export type Page =
   | "relays"
   | "domain-blocks"
   | "ip-blocks"
+  | "invites"
   | "system";
 
 export type NavItem = Readonly<{ page: Page; href: string; label: string }>;
@@ -17,6 +18,7 @@ export const navItems: ReadonlyArray<NavItem> = [
   { page: "dashboard", href: "/admin", label: "ダッシュボード" },
   { page: "reports", href: "/admin/reports", label: "レポート" },
   { page: "pending-accounts", href: "/admin/pending-accounts", label: "承認待ちアカウント" },
+  { page: "invites", href: "/admin/invites", label: "招待" },
   { page: "emojis", href: "/admin/emojis", label: "カスタム絵文字" },
   { page: "deliveries", href: "/admin/deliveries", label: "配信キュー" },
   { page: "relays", href: "/admin/relays", label: "リレー" },

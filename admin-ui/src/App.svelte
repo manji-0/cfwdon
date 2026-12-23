@@ -2,6 +2,7 @@
   import Dashboard from "./pages/Dashboard.svelte";
   import Deliveries from "./pages/Deliveries.svelte";
   import DomainBlocks from "./pages/DomainBlocks.svelte";
+  import Invites from "./pages/Invites.svelte";
   import IpBlocks from "./pages/IpBlocks.svelte";
   import Emojis from "./pages/Emojis.svelte";
   import PendingAccounts from "./pages/PendingAccounts.svelte";
@@ -85,6 +86,8 @@
         <Reports />
       {:else if $page === "pending-accounts"}
         <PendingAccounts />
+      {:else if $page === "invites"}
+        <Invites />
       {:else if $page === "emojis"}
         <Emojis />
       {:else if $page === "relays"}

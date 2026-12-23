@@ -147,20 +147,38 @@ pub fn sign_up_reason_too_long(reason: &str) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SignUpRefused;
 
+/// Whether a sign-up carries an invite that is still usable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SignUpInvitation {
+    Uninvited,
+    Invited,
+}
+
+impl SignUpInvitation {
+    pub const ALL: [Self; 2] = [Self::Uninvited, Self::Invited];
+}
+
 /// Mastodon's `RegistrationHelper#allowed_registration?` refuses a sign-up
-/// when registrations are closed or the address is in a `sign_up_block`
-/// range; `User#set_approved` then holds the account when the address needs
-/// approval or the instance approves every sign-up.
+/// when the address is in a `sign_up_block` range, or when registrations are
+/// closed and it has no valid invite; `User#set_approved` then holds the
+/// account when the address needs approval, or when the instance approves
+/// every sign-up and no invite vouches for this one.
 pub fn sign_up_approval(
     mode: RegistrationsMode,
     ip: IpSignUpDecision,
+    invitation: SignUpInvitation,
 ) -> Result<AccountApproval, SignUpRefused> {
-    match (ip, mode) {
-        (IpSignUpDecision::Blocked, _) | (_, RegistrationsMode::Closed) => Err(SignUpRefused),
-        (IpSignUpDecision::RequiresApproval, _) | (_, RegistrationsMode::Approved) => {
-            Ok(AccountApproval::Pending)
+    use SignUpInvitation::{Invited, Uninvited};
+    match (ip, mode, invitation) {
+        (IpSignUpDecision::Blocked, _, _) | (_, RegistrationsMode::Closed, Uninvited) => {
+            Err(SignUpRefused)
         }
-        (IpSignUpDecision::Open, RegistrationsMode::Open) => Ok(AccountApproval::Approved),
+        (IpSignUpDecision::RequiresApproval, _, _)
+        | (_, RegistrationsMode::Approved, Uninvited) => Ok(AccountApproval::Pending),
+        (IpSignUpDecision::Open, _, Invited)
+        | (IpSignUpDecision::Open, RegistrationsMode::Open, Uninvited) => {
+            Ok(AccountApproval::Approved)
+        }
     }
 }
 
@@ -187,7 +205,31 @@ mod tests {
             ),
             (RegistrationsMode::Closed, Blocked, Err(SignUpRefused)),
         ] {
-            assert_eq!(sign_up_approval(mode, ip), expected, "{mode:?} {ip:?}");
+            assert_eq!(
+                sign_up_approval(mode, ip, SignUpInvitation::Uninvited),
+                expected,
+                "{mode:?} {ip:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_invite_stands_in_for_the_mode_but_not_for_the_address() {
+        for mode in RegistrationsMode::ALL {
+            for (ip, expected) in [
+                (IpSignUpDecision::Open, Ok(AccountApproval::Approved)),
+                (
+                    IpSignUpDecision::RequiresApproval,
+                    Ok(AccountApproval::Pending),
+                ),
+                (IpSignUpDecision::Blocked, Err(SignUpRefused)),
+            ] {
+                assert_eq!(
+                    sign_up_approval(mode, ip, SignUpInvitation::Invited),
+                    expected,
+                    "{mode:?} {ip:?}"
+                );
+            }
         }
     }
 

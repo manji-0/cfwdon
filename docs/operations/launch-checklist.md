@@ -49,7 +49,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -H 'Accept: application/activity+json' 
 ### The First Admin
 <!-- constrained-by ../reference/configuration.md#registration-vars -->
 
-Auth0 and Access sign-ins never create accounts, and `REGISTRATIONS_MODE` defaults to `approved`, so the first account is created through the sign-up API and waits for approval like any other. Nobody can approve it from `/admin` yet, so the operator approves it from the command line.
+Auth0 and Access sign-ins never create accounts by themselves, only an admin can create an [invite](../architecture/cfwdon-architecture.md#invites), and `REGISTRATIONS_MODE` defaults to `approved`, so the first account is created through the sign-up API and waits for approval like any other. Nobody can approve it from `/admin` yet, so the operator approves it from the command line.
 
 1. Register an app that may create accounts, and get an app token for it:
 

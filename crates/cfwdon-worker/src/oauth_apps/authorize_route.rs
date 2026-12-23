@@ -40,7 +40,7 @@ enum Auth0AuthorizePostAction {
     ShowConsent,
     IssueCode,
 }
-const AUTHORIZE_PAGE_STYLE: &str = r#"
+pub(crate) const AUTHORIZE_PAGE_STYLE: &str = r#"
 :root {
     color-scheme: light;
     --bg: #f6f8fb;

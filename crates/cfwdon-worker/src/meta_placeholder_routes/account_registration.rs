@@ -23,9 +23,11 @@ use crate::oauth_store::{
 use crate::push::send_push_notification;
 use crate::request_utils::parse_optional_bool;
 use crate::runtime_config::load_config;
+use crate::store::invites::redeem_invite_statement;
 use crate::tracked_d1::D1Database;
 use cfwdon_domain::{
-    AccountApproval, SIGN_UP_REASON_MAX_CHARS, sign_up_approval, sign_up_reason_too_long,
+    AccountApproval, RegistrationUniquenessFacts, SIGN_UP_REASON_MAX_CHARS, SignUpInvitation,
+    sign_up_approval, sign_up_reason_too_long,
 };
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -55,7 +57,7 @@ fn normalized_registration_field(value: Option<String>) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-fn normalized_registration_username(value: Option<String>) -> Option<String> {
+pub(super) fn normalized_registration_username(value: Option<String>) -> Option<String> {
     normalized_registration_field(value).map(|value| value.to_ascii_lowercase())
 }
 
@@ -76,9 +78,9 @@ fn account_registration_composing(
     }
 }
 
-fn account_registration_api_details(
+pub(super) fn account_registration_api_details(
     validation: &AccountRegistrationValidation,
-    uniqueness: cfwdon_domain::RegistrationUniquenessFacts,
+    uniqueness: RegistrationUniquenessFacts,
     reason: Option<&str>,
 ) -> BTreeMap<&'static str, Vec<String>> {
     let mut details = match cfwdon_domain::finalize_registration_validation(
@@ -141,13 +143,38 @@ async fn parse_account_registration_request(
     Ok(request)
 }
 
-async fn insert_registered_account(
+/// Whether the username or e-mail is taken; a pending account keeps both.
+pub(super) async fn registration_uniqueness(
+    db: &D1Database,
+    username: Option<&str>,
+    email: Option<&str>,
+) -> Result<RegistrationUniquenessFacts> {
+    Ok(RegistrationUniquenessFacts {
+        username_taken: match username {
+            Some(username) => {
+                find_account_by_username_with(db, username, AccountLookup::IncludingPending)
+                    .await?
+                    .is_some()
+            }
+            None => false,
+        },
+        email_taken: match email {
+            Some(email) => find_account_id_holding_email(db, email).await?.is_some(),
+            None => false,
+        },
+    })
+}
+
+/// `invite_code` is used up in the batch that inserts the account; when it is
+/// no longer usable the batch fails and there is no account.
+pub(super) async fn insert_registered_account(
     db: &D1Database,
     config: &cfwdon_core::AppConfig,
     username: &str,
     email: &str,
     approval: AccountApproval,
     reason: Option<&str>,
+    invite_code: Option<&str>,
 ) -> Result<String> {
     let id = generate_entity_id(16)?;
     let display_name = username.to_owned();
@@ -194,6 +221,9 @@ async fn insert_registered_account(
     if !approval.grants_api_access() {
         statements.push(hold_account_for_approval_statement(db, &id, reason)?);
     }
+    if let Some(code) = invite_code {
+        statements.push(redeem_invite_statement(db, code, &id)?);
+    }
     db.batch(statements).await?;
     store_account_private_key(db, config, &id, &key_material.private_key_jwk).await?;
 
@@ -234,6 +264,7 @@ pub(crate) async fn create_account_placeholder_response(
     let Ok(approval) = sign_up_approval(
         config.registrations_mode,
         ip_sign_up_decision(&req, &db).await,
+        SignUpInvitation::Uninvited,
     ) else {
         return Ok(Response::from_json(
             &serde_json::json!({ "error": "This action is not allowed" }),
@@ -252,20 +283,8 @@ pub(crate) async fn create_account_placeholder_response(
         password_present: request.password.is_some(),
         agreement,
     };
-    let uniqueness = cfwdon_domain::RegistrationUniquenessFacts {
-        username_taken: if let Some(username) = request.username.as_deref() {
-            find_account_by_username_with(&db, username, AccountLookup::IncludingPending)
-                .await?
-                .is_some()
-        } else {
-            false
-        },
-        email_taken: if let Some(email) = request.email.as_deref() {
-            find_account_id_holding_email(&db, email).await?.is_some()
-        } else {
-            false
-        },
-    };
+    let uniqueness =
+        registration_uniqueness(&db, request.username.as_deref(), request.email.as_deref()).await?;
     let details =
         account_registration_api_details(&validation, uniqueness, request.reason.as_deref());
     if !details.is_empty() {
@@ -281,6 +300,7 @@ pub(crate) async fn create_account_placeholder_response(
         request.email.as_deref().expect("validated email presence"),
         approval,
         request.reason.as_deref(),
+        None,
     )
     .await?;
     store_account_password(
@@ -327,7 +347,7 @@ mod tests {
         let details = |reason: &str| {
             account_registration_api_details(
                 &validation,
-                cfwdon_domain::RegistrationUniquenessFacts::default(),
+                RegistrationUniquenessFacts::default(),
                 Some(reason),
             )
         };

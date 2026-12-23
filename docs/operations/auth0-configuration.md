@@ -179,7 +179,11 @@ These Auth0 values are deployment configuration rather than secrets. Keep actual
 ## Link Local Accounts
 <!-- derived-from #configure-the-e-mail-claim -->
 
-Auth0 authentication only proves the user identity. It never creates a local account: earlier versions could create one from an Auth0 identity, which bypassed `REGISTRATIONS_MODE`. Each user signs up through `POST /api/v1/accounts` with the e-mail address Auth0 puts in the token, and under the default `REGISTRATIONS_MODE=approved` an admin approves the account before it can be used.
+Auth0 authentication only proves the user identity. It never creates a local account by itself: earlier versions could create one from an Auth0 identity, which bypassed `REGISTRATIONS_MODE`.
+
+The simplest way to add a user is an [invite](../architecture/cfwdon-architecture.md#invites). The invited person opens the link, signs in or signs up at Auth0, and picks a username. This needs sign-ups enabled on the Auth0 connection, or an Auth0 user you created for them.
+
+Without an invite, each user signs up through `POST /api/v1/accounts` with the e-mail address Auth0 puts in the token, and under the default `REGISTRATIONS_MODE=approved` an admin approves the account before it can be used.
 
 For each user who should log in through Auth0:
 

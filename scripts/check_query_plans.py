@@ -180,6 +180,39 @@ def assert_weekly_activity() -> None:
     conn.close()
 
 
+def assert_invite_is_single_use() -> None:
+    """An invite signs up one account. The redemption shares a batch with the
+    account insert, so it must raise, not write nothing, when the invite is
+    used, expired, or deleted."""
+    conn = sqlite3.connect(":memory:")
+    apply_migrations(conn)
+    redeem = rust_sql("store/invites.rs", "INSERT INTO invite_redemptions")
+    usable = rust_sql("store/invites.rs", "NOT EXISTS (SELECT 1 FROM invite_redemptions")
+    now, later, before = "2026-12-23T00:00:00.000Z", "2026-12-30T00:00:00.000Z", "2026-12-22T00:00:00.000Z"
+    conn.execute("INSERT INTO invites (code, expires_at) VALUES ('live', ?1), ('old', ?2)", (later, before))
+    for name in ("a", "b"):
+        conn.execute("INSERT INTO accounts (id, username, access_email, display_name) VALUES (?1, ?1, ?1, ?1)", (name,))
+
+    def is_usable(code: str) -> bool:
+        return conn.execute(usable, (code, now)).fetchone() is not None
+
+    if [is_usable(code) for code in ("live", "old", "none")] != [True, False, False]:
+        raise RuntimeError("invites: only an unexpired, unused code may be usable")
+    conn.execute(redeem, ("live", now, "a"))
+    for code in ("live", "old", "none"):
+        try:
+            conn.execute(redeem, (code, now, "b"))
+        except sqlite3.IntegrityError:
+            continue
+        raise RuntimeError(f"invites: redeeming {code!r} must fail its batch")
+    conn.execute("DELETE FROM accounts WHERE id = 'a'")
+    if is_usable("live"):
+        raise RuntimeError("invites: deleting the account must not free its invite")
+    if "SCAN" in plan_text(conn, usable, ("live", now)):
+        raise RuntimeError("invites: the public code lookup must not scan")
+    conn.close()
+
+
 def assert_retention_prunes_seek_age(conn: sqlite3.Connection) -> None:
     """The hourly retention prune (`federation_retention.rs`) must seek old
     terminal rows by age; a walk of every delivered row costs D1 reads on
@@ -1113,6 +1146,7 @@ def main() -> int:
             assert_remote_home_walk(conn)
             assert_searched_queries(conn)
             assert_weekly_activity()
+            assert_invite_is_single_use()
             assert_retention_prunes_seek_age(conn)
             assert_thread_queries(conn)
             assert_timeline_cursor_queries(conn)

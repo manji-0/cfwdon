@@ -21,7 +21,7 @@ pub use account::{
     RegisteringAccount, RegistrationEvent, RegistrationFieldIssue, RegistrationIntent,
     RegistrationUniquenessFacts, RegistrationValidationErrors, RegistrationValidationField,
     RegistrationsMode, RegistrationsModeSetting, ReviewOutcome, SIGN_UP_REASON_MAX_CHARS,
-    SignUpRefused, Username, UsernameError, finalize_registration_validation,
+    SignUpInvitation, SignUpRefused, Username, UsernameError, finalize_registration_validation,
     registration_field_issue_message, registration_uniqueness_errors, sign_up_approval,
     sign_up_reason_too_long,
 };

@@ -284,6 +284,39 @@ export function deleteIpBlock(id: string): Promise<void> {
   });
 }
 
+export type InviteState = "active" | "used" | "expired";
+
+export type AdminInvite = {
+  id: string;
+  url: string;
+  state: InviteState;
+  comment: string;
+  created_at: string;
+  expires_at: string;
+  used_at: string | null;
+  /** Username; null while unused and after the account is deleted. */
+  used_by: string | null;
+};
+
+export function fetchInvites(): Promise<AdminInvite[]> {
+  return apiFetch<AdminInvite[]>("/api/cfwdon/admin/invites");
+}
+
+export function createInvite(form: { comment: string; expires_in: number }): Promise<AdminInvite> {
+  return apiFetch<AdminInvite>("/api/cfwdon/admin/invites", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(form),
+  });
+}
+
+export function deleteInvite(id: string): Promise<void> {
+  return apiFetch<void>(`/api/cfwdon/admin/invites/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    parseJson: false,
+  });
+}
+
 export type AdminDashboard = {
   pending_reports: number;
   failed_deliveries: number;

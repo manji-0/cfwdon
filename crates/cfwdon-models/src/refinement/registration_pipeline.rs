@@ -1,6 +1,7 @@
 use cfwdon_domain::{
     AccountApproval, ApprovalReview, IpSignUpDecision, RegistrationEvent, RegistrationsMode,
-    RegistrationsModeSetting, ReviewOutcome, finalize_registration_validation, sign_up_approval,
+    RegistrationsModeSetting, ReviewOutcome, SignUpInvitation, finalize_registration_validation,
+    sign_up_approval,
 };
 
 use crate::refinement::verify::{assert_model_matches_domain, assert_worker_refinement};
@@ -40,13 +41,13 @@ fn registrations_mode_var(setting: RegistrationsModeSetting) -> Option<&'static 
     }
 }
 
-/// Mirrors `registrations_mode_from_var` and
-/// `create_account_placeholder_response`: the mode parsed from the raw
-/// variable, then `sign_up_approval` with the client's IP decision, before the
-/// form is read.
+/// Mirrors `registrations_mode_from_var`, then `sign_up_approval` with the
+/// client's IP decision, before the form is validated:
+/// `create_account_placeholder_response` always signs up uninvited, and
+/// `invite_response` only with an invite that is still usable.
 fn worker_sign_up_approval(state: RegistrationPipelineModelState) -> Option<AccountApproval> {
     let mode = RegistrationsModeSetting::parse(registrations_mode_var(state.setting)).mode();
-    sign_up_approval(mode, state.ip).ok()
+    sign_up_approval(mode, state.ip, state.invitation).ok()
 }
 
 /// Mirrors `review_account_response`: the domain review of the account's
@@ -212,7 +213,8 @@ pub(crate) fn check_registration_pipeline_refinement() {
         assert_eq!(
             worker_stage == RegistrationStage::Refused,
             state.ip == IpSignUpDecision::Blocked
-                || state.setting.mode() == RegistrationsMode::Closed,
+                || (state.setting.mode() == RegistrationsMode::Closed
+                    && state.invitation == SignUpInvitation::Uninvited),
             "refusal for {state:?}"
         );
 
@@ -269,6 +271,7 @@ pub(crate) fn check_registration_pipeline_refinement() {
         email_taken: false,
         setting: RegistrationsModeSetting::Named(RegistrationsMode::Open),
         ip: IpSignUpDecision::Open,
+        invitation: SignUpInvitation::Uninvited,
         approval: None,
         reviewed: false,
     };
@@ -287,6 +290,7 @@ pub(crate) fn check_registration_pipeline_refinement() {
         email_taken: false,
         setting: RegistrationsModeSetting::Named(RegistrationsMode::Open),
         ip: IpSignUpDecision::Open,
+        invitation: SignUpInvitation::Uninvited,
         approval: None,
         reviewed: false,
     };
@@ -302,6 +306,7 @@ pub(crate) fn check_registration_pipeline_refinement() {
         email_taken: false,
         setting: RegistrationsModeSetting::Named(RegistrationsMode::Open),
         ip: IpSignUpDecision::RequiresApproval,
+        invitation: SignUpInvitation::Uninvited,
         approval: Some(AccountApproval::Pending),
         reviewed: false,
     };
