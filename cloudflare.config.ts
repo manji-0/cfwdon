@@ -72,6 +72,9 @@ export default defineConfig(({ mode }) => ({
 			TERMS_OF_SERVICE_HTML: bindings.text("<p>fedi.manji.app（cfwdon）を利用することで、本利用規約に同意したものとみなします。</p>\n<p><strong>利用</strong>は個人の良識あるコミュニケーションを前提とします。違法行為、嫌がらせ、スパム、他者の権利侵害、サーバや連合先への過度な負荷、マルウェア配布などは禁止します。</p>\n<p><strong>コンテンツ</strong>の責任は投稿者にあります。運用者は規約違反や安全性上の理由で、投稿・アカウント・連合関係を制限・削除できます。本サーバはベストエフォートで提供され、無停止や完全性を保証しません。</p>\n<p>規約は予告なく更新することがあります。重要な変更がある場合はインスタンス説明などで周知します。連絡先は <a href=\"mailto:admin@manji.app\">admin@manji.app</a> です。</p>\n"),
 			TERMS_OF_SERVICE_EFFECTIVE_DATE: bindings.text("2026-07-23"),
 			EMAIL_FROM: bindings.text("cfwdon <noreply@fedi.manji.app>"),
+			// Closed after an automated tool signed up 4,317 accounts through
+			// POST /api/v1/accounts. Existing accounts are unaffected.
+			REGISTRATIONS_MODE: bindings.text("none"),
 			// Protected routes validate Auth0-issued RS256 JWTs. These identifiers
 			// are configuration, not secrets; keep secret Auth0 values, API keys
 			// and private keys out of git (`wrangler secret put`).
