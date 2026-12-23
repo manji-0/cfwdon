@@ -247,6 +247,8 @@ For local authors, the search's winner was a flattened walk that reads 34 rows i
 - **An index on `remote_actors (domain)`.** The writes cost more than the peer list saves.
 - **An index on `accounts (datetime(created_at))`.** It changes the score by 0.2%.
 
+After the deploy, sign-ups by week was the query that read the most: 4,313 rows a run, 14% of all reads. Most accounts are younger than the 12 weeks it covers, so an index cannot help. Migration 143 keeps one row per week with triggers, and the query reads at most 12. Each sign-up writes one more row.
+
 `idx_remote_statuses_published_id` stays although no measured query used it: status search sorts by it.
 
 `scripts/check_query_plans.py` checks these plans in CI, on the SQL as it stands in the source.

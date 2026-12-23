@@ -177,27 +177,34 @@ async fn load_count(db: &D1Database, sql: &str) -> Result<u64> {
 
 const ACTIVITY_WEEKS: u32 = 12;
 
+/// Local statuses, each with how many weeks before the week starting at ?1 it
+/// was posted. Rounds up: only a time at or after ?1 is in week 0.
+const STATUSES_BY_WEEK_SQL: &str = "SELECT CAST((strftime('%s', datetime(?1)) - strftime('%s', datetime(created_at)) + 604799) / 604800 AS INTEGER) AS week_offset,
+                1 AS count
+         FROM statuses
+         WHERE datetime(created_at) >= datetime(?2)
+           AND datetime(created_at) < datetime(?3)";
+
+/// Kept by the triggers of migration 143, one row per week.
+const SIGNUPS_BY_WEEK_SQL: &str =
+    "SELECT CAST((julianday(date(?1)) - julianday(week)) / 7 AS INTEGER) AS week_offset, count
+         FROM account_signup_weeks
+         WHERE week >= date(?2)
+           AND week < date(?3)";
+
 /// One row, one column per week. `GROUP BY` would read every row a second time
 /// from its sorter.
-fn rows_by_week_sql(table: &str) -> String {
+fn totals_by_week_sql(rows_sql: &str) -> String {
     let weeks = (0..ACTIVITY_WEEKS)
-        .map(|week| format!("COALESCE(SUM(week_offset = {week}), 0)"))
+        .map(|week| format!("COALESCE(SUM((week_offset = {week}) * count), 0)"))
         .collect::<Vec<_>>()
         .join(", ");
-    format!(
-        "SELECT json_array({weeks}) AS counts_json
-         FROM (
-            SELECT CAST((strftime('%s', datetime(?1)) - strftime('%s', datetime(created_at))) / 604800 AS INTEGER) AS week_offset
-            FROM {table}
-            WHERE datetime(created_at) >= datetime(?2)
-              AND datetime(created_at) < datetime(?3)
-         )"
-    )
+    format!("SELECT json_array({weeks}) AS counts_json FROM ({rows_sql})")
 }
 
-async fn count_rows_by_week_offset(
+async fn count_by_week_offset(
     db: &D1Database,
-    table: &str,
+    rows_sql: &str,
     week_floor_rfc3339: &str,
     range_start: &str,
     range_end: &str,
@@ -208,7 +215,7 @@ async fn count_rows_by_week_offset(
         D1Type::Text(range_end),
     ];
     let row = db
-        .prepare(rows_by_week_sql(table))
+        .prepare(totals_by_week_sql(rows_sql))
         .bind_refs(bindings.iter())?
         .first::<WeekCountsRow>(None)
         .await?;
@@ -225,7 +232,14 @@ pub(crate) async fn count_local_statuses_by_week_offset(
     range_start: &str,
     range_end: &str,
 ) -> Result<HashMap<u32, u64>> {
-    count_rows_by_week_offset(db, "statuses", week_floor_rfc3339, range_start, range_end).await
+    count_by_week_offset(
+        db,
+        STATUSES_BY_WEEK_SQL,
+        week_floor_rfc3339,
+        range_start,
+        range_end,
+    )
+    .await
 }
 
 pub(crate) async fn count_accounts_created_by_week_offset(
@@ -234,7 +248,14 @@ pub(crate) async fn count_accounts_created_by_week_offset(
     range_start: &str,
     range_end: &str,
 ) -> Result<HashMap<u32, u64>> {
-    count_rows_by_week_offset(db, "accounts", week_floor_rfc3339, range_start, range_end).await
+    count_by_week_offset(
+        db,
+        SIGNUPS_BY_WEEK_SQL,
+        week_floor_rfc3339,
+        range_start,
+        range_end,
+    )
+    .await
 }
 
 pub(crate) async fn load_known_peer_domains(

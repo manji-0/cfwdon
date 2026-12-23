@@ -131,6 +131,55 @@ def assert_searched_queries(conn: sqlite3.Connection) -> None:
         raise RuntimeError(f"row_counts for accounts is {counted}")
 
 
+def assert_weekly_activity() -> None:
+    """`/api/v1/instance/activity` puts each row in the week that contains it,
+    also on the edges, and reads one row per week for sign-ups."""
+    conn = sqlite3.connect(":memory:")
+    apply_migrations(conn)
+    source = "store/instance/store.rs"
+    floor, start, end = "2026-12-21T00:00:00Z", "2026-10-05T00:00:00Z", "2026-12-28T00:00:00Z"
+    # (time, weeks before the week of 2026-12-21; None is out of range)
+    times = [
+        ("2026-12-28 00:00:00", None), ("2026-12-27 23:59:59", 0), ("2026-12-21 00:00:00", 0),
+        ("2026-12-20 23:59:59", 1), ("2026-12-14 00:00:00", 1), ("2026-12-13 23:59:59", 2),
+        ("2026-10-11 23:59:59", 11), ("2026-10-05 00:00:00", 11), ("2026-10-04 23:59:59", None),
+    ]
+    for n, (time, _) in enumerate(times):
+        conn.execute(
+            "INSERT INTO accounts (id, username, access_email, display_name, created_at) VALUES (?1, ?1, ?1, ?1, ?2)",
+            (f"a{n}", time),
+        )
+        conn.execute(
+            "INSERT INTO statuses (id, account_id, ap_id, content_html, text_content, visibility, created_at)"
+            " VALUES (?1, 'a0', ?1, '', '', 'public', ?2)",
+            (f"s{n}", time.replace(" ", "T") + ".000Z"),
+        )
+    # A deleted account leaves its week.
+    conn.execute("INSERT INTO accounts (id, username, access_email, display_name, created_at)"
+                 " VALUES ('gone', 'gone', 'gone', 'gone', '2026-12-22 10:00:00')")
+    conn.execute("DELETE FROM accounts WHERE id = 'gone'")
+
+    expected = {week: sum(w == week for _, w in times) for _, week in times if week is not None}
+    signups = rust_sql(source, "FROM account_signup_weeks")
+    for label, sql in [("statuses", rust_sql(source, "AS week_offset", "FROM statuses")), ("sign-ups", signups)]:
+        found: dict[int, int] = {}
+        for week, count in conn.execute(sql, (floor, start, end)):
+            found[week] = found.get(week, 0) + count
+        if found != expected:
+            raise RuntimeError(f"{label} by week: expected {expected}, got {found}")
+    plan = plan_text(conn, signups, (floor, start, end))
+    if "SEARCH account_signup_weeks USING PRIMARY KEY (week>? AND week<?)" not in plan:
+        raise RuntimeError(f"sign-ups by week: expected a seek on week, got:\n{plan}")
+
+    # The backfill counts existing accounts the way the triggers do.
+    kept = conn.execute("SELECT * FROM account_signup_weeks WHERE count > 0").fetchall()
+    conn.execute("DELETE FROM account_signup_weeks")
+    conn.executescript((MIGRATIONS_DIR / "143_account_signup_weeks.sql").read_text())
+    if kept != conn.execute("SELECT * FROM account_signup_weeks").fetchall():
+        raise RuntimeError("sign-ups by week: the backfill of migration 143 differs from its triggers")
+    conn.close()
+
+
 def assert_retention_prunes_seek_age(conn: sqlite3.Connection) -> None:
     """The hourly retention prune (`federation_retention.rs`) must seek old
     terminal rows by age; a walk of every delivered row costs D1 reads on
@@ -1063,6 +1112,7 @@ def main() -> int:
                 assert_no_null_cursor_disjunction(plan, sql, label)
             assert_remote_home_walk(conn)
             assert_searched_queries(conn)
+            assert_weekly_activity()
             assert_retention_prunes_seek_age(conn)
             assert_thread_queries(conn)
             assert_timeline_cursor_queries(conn)
